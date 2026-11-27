@@ -52,7 +52,7 @@ Visualization Manager:
         History Policy: Keep Last
       Value: false
     - Class: rviz_default_plugins/MarkerArray
-      Name: Ship occupancy (blue plane, green edge, red corner)
+      Name: Target occupancy (blue plane, green edge, red corner)
       Enabled: true
       Namespaces:
         ship_voxel_plane: true
@@ -109,7 +109,7 @@ Visualization Manager:
         History Policy: Keep Last
       Value: true
     - Class: rviz_default_plugins/Image
-      Name: Ship detections
+      Name: Vehicle detections
       Enabled: true
       Topic:
         Value: /ship/detections_image

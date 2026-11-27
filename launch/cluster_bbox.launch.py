@@ -25,6 +25,7 @@ def generate_launch_description():
             'rviz_config',
             default_value=os.path.join(share, 'rviz', 'ship_voxels.rviz'),
         ),
+        DeclareLaunchArgument('planner_backend', default_value='ego', choices=['ego', 'astar']),
         DeclareLaunchArgument('start_rviz', default_value='true'),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(
@@ -35,6 +36,7 @@ def generate_launch_description():
                 'voxel_config': LaunchConfiguration('voxel_config'),
                 'rviz_config': LaunchConfiguration('rviz_config'),
                 'start_rviz': LaunchConfiguration('start_rviz'),
+                'planner_backend': LaunchConfiguration('planner_backend'),
                 'selection_mode': 'cluster',
                 'start_segmentation': 'false',
                 'start_detection': 'false',

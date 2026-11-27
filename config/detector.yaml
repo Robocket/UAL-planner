@@ -1,5 +1,5 @@
-# YOLO ship detector. The default is the YOLO11n-OBB checkpoint
-# accepted on visual-only (DOTA ship class). Both OBB and horizontal detect
+# YOLO vehicle detector. Reuses the YOLO11n-OBB checkpoint
+# accepted on visual-only (DOTA small/large vehicle classes). Both OBB and horizontal detect
 # heads publish the same DetectionResult polygon message.
 ship_detector:
   ros__parameters:
@@ -13,7 +13,7 @@ ship_detector:
     weights: ""
     weights_sha256: "b62898ebf38940ca4df323863e45ee9d84a1a46d5d11ebdde529fb33aa9f3a32"
     task: obb
-    target_classes: [ship]
+    target_classes: [small vehicle, large vehicle]
     confidence_threshold: 0.25
     iou_threshold: 0.7
     max_detections: 300

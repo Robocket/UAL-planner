@@ -98,18 +98,10 @@ def _smooth(waypoints, occupied, lower, resolution):
     return np.asarray(result, dtype=float)
 
 
-def plan_path(
-    start, target, obstacles, resolution=1.0, inflation=0.5,
-    margin_xy=5.0, margin_z=3.0, start_clearance=0.5,
-    goal_clearance=0.5, max_grid_cells=200000, smooth=True,
-):
-    """Plan a 3D grid path from start to target around obstacle points.
-
-    The search bounds are the start/target box expanded by the requested
-    margins.  Obstacle points are inflated by the requested radius, and small
-    spheres around start and target are cleared so those nodes are reachable.
-    Returns None when the goal is outside the bounded grid or no path exists.
-    """
+def planning_grid(start, target, obstacles, resolution=1.0, inflation=0.5,
+                  margin_xy=5.0, margin_z=3.0, start_clearance=0.5,
+                  goal_clearance=0.5, max_grid_cells=200000):
+    """Build the bounded, inflated snapshot shared by A* and EGO."""
     start = np.asarray(start, dtype=float).reshape(-1)
     target = np.asarray(target, dtype=float).reshape(-1)
     if start.shape != (3,) or target.shape != (3,) or not np.isfinite(start).all() or not np.isfinite(target).all():
@@ -163,6 +155,26 @@ def plan_path(
         raise ValueError('target point is outside the bounded planning grid')
     _clear_sphere(occupied, start_cell, int(math.ceil(start_clearance / resolution)))
     _clear_sphere(occupied, goal_cell, int(math.ceil(goal_clearance / resolution)))
+
+    return start, target, occupied, lower, resolution, start_cell, goal_cell
+
+
+def plan_path(
+    start, target, obstacles, resolution=1.0, inflation=0.5,
+    margin_xy=5.0, margin_z=3.0, start_clearance=0.5,
+    goal_clearance=0.5, max_grid_cells=200000, smooth=True,
+):
+    """Plan a 3D grid path from start to target around obstacle points.
+
+    The search bounds are the start/target box expanded by the requested
+    margins.  Obstacle points are inflated by the requested radius, and small
+    spheres around start and target are cleared so those nodes are reachable.
+    Returns None when the goal is outside the bounded grid or no path exists.
+    """
+    start, target, occupied, lower, resolution, start_cell, goal_cell = planning_grid(
+        start, target, obstacles, resolution, inflation, margin_xy, margin_z,
+        start_clearance, goal_clearance, max_grid_cells)
+    dims = np.asarray(occupied.shape)
 
     if start_cell == goal_cell:
         points = np.vstack((start, target))

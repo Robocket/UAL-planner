@@ -65,7 +65,7 @@ mask_voxels:
                       0.0, 0.0, 1.0, 0.0,
                       0.0, 0.0, 0.0, 1.0]
 
-path_planner:
+ship_path_planner:
   ros__parameters:
     use_sim_time: false
     target_cloud_topic: /ship/points

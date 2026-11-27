@@ -1,4 +1,4 @@
-"""Native ROS 2 checks for the bbox-target A* path planner."""
+"""Native ROS 2 checks for bbox-target EGO trajectories and A* comparison."""
 
 import os
 import time
@@ -18,19 +18,22 @@ if ENABLED:
     from sensor_msgs.msg import PointCloud2
     from sensor_msgs_py import point_cloud2
     from std_msgs.msg import Header, String
+    from trajectory_msgs.msg import MultiDOFJointTrajectory
     from visualization_msgs.msg import MarkerArray
     from pointcloud_voxels.planner import PathPlannerNode
 
 
 @unittest.skipUnless(ENABLED, 'Requires installed Jazzy packages and UAL_RUN_ROS_TESTS=1')
 class NativePathPlannerTests(unittest.TestCase):
-    def start(self, resolution=0.5, inflation=0.2, margin=2.0):
+    def start(self, resolution=0.5, inflation=0.2, margin=2.0, backend='ego'):
         prefix = '/planner_test_' + uuid.uuid4().hex
         params = {
+            'planner_backend': backend,
             'target_cloud_topic': prefix+'/target',
             'bbox_target_topic': prefix+'/bbox_target',
             'obstacle_topic': prefix+'/obstacle',
             'path_topic': prefix+'/path',
+            'trajectory_topic': prefix+'/trajectory',
             'target_topic': prefix+'/point',
             'marker_topic': prefix+'/markers',
             'status_topic': prefix+'/status',
@@ -58,11 +61,14 @@ class NativePathPlannerTests(unittest.TestCase):
         self.executor.add_node(self.planner)
         self.executor.add_node(self.probe)
         self.paths, self.markers, self.statuses, self.points = [], [], [], []
+        self.trajectories = []
         self.subs = [
             self.probe.create_subscription(Path, prefix+'/path', self.paths.append, 10),
             self.probe.create_subscription(MarkerArray, prefix+'/markers', self.markers.append, 10),
             self.probe.create_subscription(String, prefix+'/status', self.statuses.append, 10),
             self.probe.create_subscription(PointStamped, prefix+'/point', self.points.append, 10),
+            self.probe.create_subscription(
+                MultiDOFJointTrajectory, prefix+'/trajectory', self.trajectories.append, 10),
         ]
         self.target_pub = self.probe.create_publisher(PointCloud2, prefix+'/target', 10)
         self.obstacle_pub = self.probe.create_publisher(PointCloud2, prefix+'/obstacle', 10)
@@ -119,6 +125,20 @@ class NativePathPlannerTests(unittest.TestCase):
         self.assertIn('path_line', namespaces)
         self.assertTrue(self.statuses[-1].data.startswith('ok'))
         self.assertAlmostEqual(self.points[-1].point.x, 5.0)
+        self.wait(lambda: self.trajectories and self.trajectories[-1].points)
+        trajectory = self.trajectories[-1]
+        self.assertEqual(trajectory.header, path.header)
+        self.assertEqual(len(trajectory.points), len(path.poses))
+        times = [p.time_from_start.sec + p.time_from_start.nanosec/1e9
+                 for p in trajectory.points]
+        self.assertEqual(times[0], 0.0)
+        self.assertTrue(np.all(np.diff(times) > 0))
+        for sample, pose in zip(trajectory.points, path.poses):
+            self.assertAlmostEqual(sample.transforms[0].translation.x, pose.pose.position.x)
+            for twist in (sample.velocities[0], sample.accelerations[0]):
+                self.assertLessEqual(np.linalg.norm(
+                    [twist.linear.x, twist.linear.y, twist.linear.z]), 2.0 + 1e-8)
+        self.assertIn('backend=ego', self.statuses[-1].data)
 
     def test_explicit_point_bbox_target_overrides_point_aabb(self):
         self.start()
@@ -158,6 +178,8 @@ class NativePathPlannerTests(unittest.TestCase):
         namespaces = {marker.ns for marker in self.markers[-1].markers}
         self.assertIn('path_target', namespaces)
         self.assertIn('path_bbox', namespaces)
+        self.wait(lambda: self.trajectories)
+        self.assertEqual(len(self.trajectories[-1].points), 0)
 
     def test_empty_target_clears_previous_path(self):
         self.start()
@@ -167,6 +189,30 @@ class NativePathPlannerTests(unittest.TestCase):
         self.target_pub.publish(self.cloud(np.empty((0, 3)), seconds=101))
         self.wait(lambda: self.statuses and self.statuses[-1].data == 'empty_target_cloud')
         self.assertEqual(len(self.paths[-1].poses), 0)
+        self.wait(lambda: self.trajectories and not self.trajectories[-1].points)
+
+    def test_explicit_astar_comparison_does_not_fabricate_timed_trajectory(self):
+        self.start(backend='astar')
+        self.obstacle_pub.publish(self.cloud([[20.0, 0.0, 0.0]]))
+        self.target_pub.publish(self.cloud([[5.0, 0.0, 1.0]]))
+        self.wait(lambda: self.statuses and self.statuses[-1].data.startswith('ok')
+                  and self.paths and self.trajectories)
+        self.assertIn('backend=astar', self.statuses[-1].data)
+        self.assertGreaterEqual(len(self.paths[-1].poses), 2)
+        self.assertEqual(len(self.trajectories[-1].points), 0)
+
+    def test_stale_and_wrong_frame_obstacles_do_not_produce_trajectory(self):
+        self.start()
+        self.obstacle_pub.publish(self.cloud([[20.0, 0.0, 0.0]], seconds=90))
+        self.target_pub.publish(self.cloud([[5.0, 0.0, 1.0]], seconds=100))
+        self.wait(lambda: self.statuses and self.statuses[-1].data == 'no_obstacle_cloud')
+        wrong_frame = self.cloud([[20.0, 0.0, 0.0]], seconds=100)
+        wrong_frame.header.frame_id = 'world'
+        self.obstacle_pub.publish(wrong_frame)
+        self.wait(lambda: self.statuses[-1].data.startswith('blocked:'))
+        self.assertEqual(len(self.paths[-1].poses), 0)
+        self.wait(lambda: self.trajectories)
+        self.assertEqual(len(self.trajectories[-1].points), 0)
 
 
 if __name__ == '__main__':

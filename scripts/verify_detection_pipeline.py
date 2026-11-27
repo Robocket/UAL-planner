@@ -23,6 +23,7 @@ from geometry_msgs.msg import PointStamped
 from nav_msgs.msg import Path as RosPath
 from sensor_msgs.msg import Image, PointCloud2
 from std_msgs.msg import String
+from trajectory_msgs.msg import MultiDOFJointTrajectory
 from ins_seg.msg import DetectionResult
 from visualization_msgs.msg import MarkerArray
 
@@ -41,6 +42,7 @@ def main():
     parser.add_argument('--start-offset', type=float, default=300.0)
     parser.add_argument('--timeout', type=float, default=60.0)
     parser.add_argument('--start-rviz', action='store_true')
+    parser.add_argument('--planner-backend', choices=['ego', 'astar'], default='ego')
     args = parser.parse_args()
     args.report_dir.mkdir(parents=True, exist_ok=True)
     report_path = args.report_dir/'detection_frame.json'
@@ -80,6 +82,7 @@ def main():
     detections, selected, markers, annotated = [], [], [], []
     paths, path_markers, targets, statuses = [], [], [], []
     bboxes, bbox_targets = [], []
+    trajectories = []
     subscriptions = [
         probe.create_subscription(DetectionResult, '/ship/detections', detections.append, 10),
         probe.create_subscription(PointCloud2, '/ship/points', selected.append, 10),
@@ -91,6 +94,8 @@ def main():
         probe.create_subscription(String, '/ship/path_status', statuses.append, 10),
         probe.create_subscription(MarkerArray, '/ship/bboxes', bboxes.append, 10),
         probe.create_subscription(PointStamped, '/ship/bbox_target', bbox_targets.append, 10),
+        probe.create_subscription(
+            MultiDOFJointTrajectory, '/ship/trajectory', trajectories.append, 10),
     ]
     image_pub = probe.create_publisher(Image, '/left_camera/image', 1)
     cloud_pub = probe.create_publisher(PointCloud2, '/livox/lidar/points', 1)
@@ -102,6 +107,7 @@ def main():
                 'start_image_adapter:=false', 'start_livox_adapter:=false',
                 'start_segmentation:=false', 'start_detection:=true',
                 'selection_mode:=detection',
+                f'planner_backend:={args.planner_backend}',
                 f'start_rviz:={str(args.start_rviz).lower()}',
                 f'geometry_config:={args.geometry_config.resolve()}',
                 f'detector_config:={args.detector_config.resolve()}',
@@ -166,6 +172,7 @@ def main():
                 if (detections and selected and markers and annotated and paths
                         and path_markers and targets and statuses and bboxes
                         and bbox_targets
+                        and trajectories
                         and len(paths[-1].poses) >= 2
                         and statuses[-1].data.startswith('ok')):
                     break
@@ -181,7 +188,9 @@ def main():
                 if process.poll() is not None:
                     raise RuntimeError(f'Launch exited with {process.returncode}; inspect {log_path}')
             if not (detections and selected and markers and annotated and paths
-                    and path_markers and targets and statuses and bboxes and bbox_targets):
+                    and path_markers and targets and statuses and bboxes and bbox_targets
+                    and trajectories and len(paths[-1].poses) >= 2
+                    and statuses[-1].data.startswith('ok')):
                 raise TimeoutError(
                     f'Incomplete output within {args.timeout}s: detections={len(detections)}, '
                     f'clouds={len(selected)}, markers={len(markers)}, images={len(annotated)}, '
@@ -190,6 +199,22 @@ def main():
                     f'bboxes={len(bboxes)}, bbox_targets={len(bbox_targets)}'
                 )
             detection = detections[-1]
+            trajectory = trajectories[-1]
+            if args.planner_backend == 'ego':
+                if not trajectory.points or trajectory.header != paths[-1].header:
+                    raise AssertionError('EGO trajectory missing or header differs from Path')
+                if len(trajectory.points) != len(paths[-1].poses):
+                    raise AssertionError('EGO trajectory and Path sample counts differ')
+                if 'backend=ego' not in statuses[-1].data:
+                    raise AssertionError('Requested EGO but another backend produced the result')
+                times = [p.time_from_start.sec + p.time_from_start.nanosec/1e9
+                         for p in trajectory.points]
+                if times[0] != 0 or any(b <= a for a, b in zip(times, times[1:])):
+                    raise AssertionError('EGO relative times are not strictly increasing')
+                for sample, pose in zip(trajectory.points, paths[-1].poses):
+                    t, p = sample.transforms[0].translation, pose.pose.position
+                    if math.dist((t.x, t.y, t.z), (p.x, p.y, p.z)) > 1e-8:
+                        raise AssertionError('EGO trajectory position differs from Path')
             report = {
                 'status': 'interfaces_passed',
                 'bag': str(args.bag.resolve()),
@@ -233,6 +258,20 @@ def main():
                     for first, second in zip(paths[-1].poses, paths[-1].poses[1:])
                 ),
                 'path_status': statuses[-1].data,
+                'planner_backend': args.planner_backend,
+                'trajectory_samples': len(trajectory.points),
+                'trajectory_duration_sec': (
+                    trajectory.points[-1].time_from_start.sec
+                    + trajectory.points[-1].time_from_start.nanosec/1e9
+                ) if trajectory.points else None,
+                'trajectory_max_speed_mps': max((
+                    math.sqrt(sum(v*v for v in (p.velocities[0].linear.x,
+                        p.velocities[0].linear.y, p.velocities[0].linear.z)))
+                    for p in trajectory.points), default=0.0),
+                'trajectory_max_acceleration_mps2': max((
+                    math.sqrt(sum(v*v for v in (p.accelerations[0].linear.x,
+                        p.accelerations[0].linear.y, p.accelerations[0].linear.z)))
+                    for p in trajectory.points), default=0.0),
                 'path_marker_namespaces': sorted(
                     marker.ns for marker in path_markers[-1].markers if marker.ns),
                 'bbox_marker_namespaces': sorted(

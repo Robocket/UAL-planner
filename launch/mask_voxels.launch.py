@@ -62,6 +62,7 @@ def generate_launch_description():
             'detector_python', default_value='python3',
             description='Python interpreter containing Ultralytics (e.g. .venv-yolo/bin/python)',
         ),
+        DeclareLaunchArgument('planner_backend', default_value='ego', choices=['ego', 'astar']),
         DeclareLaunchArgument('start_rviz', default_value='true'),
         Node(
             package='ins_seg',
@@ -101,7 +102,8 @@ def generate_launch_description():
             executable='path_planner_node',
             name='ship_path_planner',
             output='screen',
-            parameters=[voxel_config, sensor_config],
+            parameters=[voxel_config, sensor_config,
+                        {'planner_backend': LaunchConfiguration('planner_backend')}],
             condition=IfCondition(LaunchConfiguration('start_path_planner')),
         ),
         Node(

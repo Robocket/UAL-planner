@@ -58,11 +58,12 @@ apt-get install --no-remove --no-install-recommends -y \
     ros-jazzy-ros-base ros-jazzy-rviz2 ros-dev-tools \
     ros-jazzy-ament-cmake-python ros-jazzy-ament-cmake-gtest \
     ros-jazzy-ament-cmake-pytest ros-jazzy-cv-bridge \
-    ros-jazzy-diagnostic-msgs ros-jazzy-nav-msgs \
+    ros-jazzy-diagnostic-msgs ros-jazzy-nav-msgs ros-jazzy-trajectory-msgs \
     ros-jazzy-sensor-msgs-py ros-jazzy-visualization-msgs \
     ros-jazzy-tf2-ros ros-jazzy-rosidl-default-generators \
     ros-jazzy-rosidl-default-runtime ros-jazzy-launch-ros \
-    build-essential cmake git libopencv-dev libcurl4-openssl-dev libssl-dev \
+    build-essential cmake git pybind11-dev python3-dev libeigen3-dev \
+    libopencv-dev libcurl4-openssl-dev libssl-dev \
     python3-dev python3-numpy python3-opencv python3-yaml
 
 if [[ ! -f /etc/ros/rosdep/sources.list.d/20-default.list ]]; then

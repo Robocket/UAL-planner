@@ -50,6 +50,7 @@ def generate_launch_description():
             'detector_python', default_value='python3',
             description='Python interpreter containing Ultralytics',
         ),
+        DeclareLaunchArgument('planner_backend', default_value='ego', choices=['ego', 'astar']),
         DeclareLaunchArgument('start_rviz', default_value='true'),
         DeclareLaunchArgument(
             'start_image_adapter',
@@ -97,6 +98,7 @@ def generate_launch_description():
                 ),
                 'detector_python': LaunchConfiguration('detector_python'),
                 'start_rviz': LaunchConfiguration('start_rviz'),
+                'planner_backend': LaunchConfiguration('planner_backend'),
             }.items(),
         ),
     ])

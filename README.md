@@ -1,13 +1,14 @@
 # UAL Planner
 
 当前 `master` 集成了 `ws_ual` 的三维占用栅格算法，默认使用 `visual-only`
-已验收的 **YOLO11n-OBB** 目标检测框选择船体点云；同时保留实例分割掩码模式。
+已验收的 **YOLO11n-OBB** 权重，当前默认识别车辆（`small vehicle`、`large vehicle`），
+通过检测框选择目标点云；同时保留实例分割掩码模式。
 开发、构建和部署面向 **ROS 2 Jazzy**；原 Noetic 工作空间仅是算法来源，不作为本仓库的运行依赖。
 
 ```text
-相机图像 -> ship_detector (YOLO11n-OBB) -> 原图检测多边形
+相机图像 -> ship_detector (YOLO11n-OBB 车辆类别) -> 原图检测多边形
                                              |
-同时间戳 LiDAR 点云 -> 相机投影 -> 多边形内点云 -> 三维栅格 + bbox 中心 -> 3D A* -> RViz
+同时间戳 LiDAR 点云 -> 相机投影 -> 多边形内点云 -> 三维栅格 + bbox 中心 -> EGO B-spline -> RViz
 
 兼容路径：相机图像 -> SAM3 实例分割 -> 32SC1 实例掩码 -> 精确像素查询 -> 三维栅格
 ```
@@ -18,6 +19,14 @@
 - `selection_mode:=detection`（默认）：按 OBB/水平框多边形选点，框内背景深度由点云本身决定。
 - `selection_mode:=mask`：按真实实例像素选点，掩码孔洞和背景仍被排除。
 - `selection_mode:=cluster`：保留原 ws_ual 的纯雷达 PCA 聚类框选点，仅作历史对照。
+
+车辆切换只修改类别过滤，继续使用原 `yolo11n-obb.pt`，无需重新下载权重或升级
+Ultralytics。该权重本身包含 DOTA 的小型/大型车辆类别；不使用它没有的 `car` 类名。
+为兼容既有点云和规划接口，节点名及 `/ship/*` 话题保留，消息中的 `class_name` 输出车辆类别。
+RViz 图像显示项改为 `Vehicle detections`。需要恢复船舶时，将
+[config/detector.yaml](config/detector.yaml) 的 `target_classes` 改为 `[ship]`。
+当前 `Scene_Water` 包以船舶为主；抽样 12 帧、各以 640/1024 输入推理均未检出车辆，
+不能据此评估车辆召回率。是否换更大模型或微调，需要用实际车辆画面及人工标注判断。
 
 图像检测框只作为选点 ROI；真正维护、发布并用于规划目标的是**点云中的三维 bbox**。
 点云 bbox 按参考 `pointcloud_cluster_bbox` 逻辑生成：把选中的 3D 点投影到
@@ -53,7 +62,7 @@ bbox 继续发布，连续 `bbox_timeout_sec` 未匹配才过期。稳定 `track
 包括原始 bag、转换包、图像及报告，不纳入 Git 提交或上传。
 
 - `src/Instance_Seg`（`ins_seg`）：SAM3 掩码节点、YOLO OBB/检测节点、消息与压缩图像适配器。
-- `src/Pointcloud_Voxels`（`pointcloud_voxels`）：掩码/检测多边形选点、点云 3D bbox、三维体素、3D A* 局部路径及 ROS 2 消息包装。
+- `src/Pointcloud_Voxels`（`pointcloud_voxels`）：掩码/检测多边形选点、点云 3D bbox、三维体素、EGO-Planner 局部轨迹及 ROS 2 消息包装。
 - `src/Livox_Avia_Driver`：原有 Livox CustomMsg 接口和 PointCloud2 转换。
 - `src/Landing_Obstacle_Warning`、`src/Auto_Landing`：保留的历史算法，不在新检测/掩码栅格入口中启动。
 
@@ -69,7 +78,8 @@ bbox 继续发布，连续 `bbox_timeout_sec` 未匹配才过期。稳定 `track
 | 点云 3D bbox | `/ship/bboxes`，`visualization_msgs/msg/MarkerArray`，8 角点 OBB + 标签 |
 | bbox 目标 | `/ship/bbox_target`，`geometry_msgs/msg/PointStamped`，维护的点云 bbox 中心 |
 | 路径目标 | `/ship/target`，`geometry_msgs/msg/PointStamped`，路径实际使用的 bbox 目标 |
-| 规划路径 | `/ship/path`，`nav_msgs/msg/Path`，LiDAR frame 内的局部路径 |
+| 规划路径 | `/ship/path`，`nav_msgs/msg/Path`，LiDAR frame 内的轨迹采样 |
+| 定时轨迹 | `/ship/trajectory`，`trajectory_msgs/msg/MultiDOFJointTrajectory`，相对时间、位置、速度和加速度 |
 | 路径显示 | `/ship/path_markers`，起点/目标/选中点 AABB/路径线和文字 |
 | 规划状态 | `/ship/path_status`，`std_msgs/msg/String` |
 
@@ -87,7 +97,7 @@ Ubuntu 24.04 尚未安装 ROS 2 时，可在本机终端执行
 脚本使用官方 ROS apt-source，不修改 `.bashrc` 或下载模型；安装需要 sudo 密码。
 
 ```bash
-cd ~/UAL-planner
+cd ~/DDD/UAL-planner
 source /opt/ros/jazzy/setup.bash
 rosdep install --from-paths src --ignore-src -r -y
 ./scripts/build_jazzy.sh
@@ -95,7 +105,7 @@ source install/jazzy/setup.bash
 ```
 
 隔离构建使用 `build/jazzy`、`install/jazzy`、`log/jazzy`。
-默认检测后端是 YOLO11n-OBB（DOTA `ship`）。代码不提交权重；显式下载并校验：
+默认检测后端是 YOLO11n-OBB（DOTA `small vehicle` / `large vehicle`）。代码不提交权重；显式下载并校验：
 
 ```bash
 python3 scripts/fetch_yolo_detector_weights.py
@@ -124,6 +134,39 @@ python3 -m venv --system-site-packages .venv-yolo
 `detector_python:="$PWD/.venv-yolo/bin/python"`；该目录和模型均被 Git 忽略。
 继续使用 SAM3 时，`seg_q4_node` 仍可能在首次启动下载约 707 MB 的 GGML 权重；
 Python/TorchAO 回退使用原有 `src/Instance_Seg/requirements.txt`。
+
+## 工作空间搬迁
+
+2026-11-27 工作空间已整体移动到 `~/DDD/UAL-planner`，包括 `.git`、未提交修改、
+`data/` 和 `.venv-yolo/`。旧地址 `~/UAL-planner` 是指向新位置的兼容软链接。
+新终端建议直接进入实际目录：
+
+```bash
+cd ~/DDD/UAL-planner
+source install/jazzy/setup.bash
+./scripts/play_scene_water.sh
+```
+
+源码、launch 和验证脚本通过自身位置或 ROS 包索引寻找资源；构建／播放脚本使用
+物理路径，因此通过旧地址软链接调用也不会生成第二套 CMake 路径。
+VS Code 本机设置已使用 `${workspaceFolder}`，建议重新打开新目录。
+检测启动继续使用 `detector_python:="$PWD/.venv-yolo/bin/python"`。
+
+将来再次搬迁时，整体移动仓库并保留隐藏文件；不要仅复制 `src/` 或只重新 clone，
+否则本地未提交修改、被 Git 忽略的数据和虚拟环境不会随之恢复。
+先停止节点并退出虚拟环境，在新位置使用全新的 `build/`、`install/`、`log/` 构建，
+然后在新终端 source 新的 setup。旧构建目录含绝对路径及安装软链接，不能直接沿用。
+Python 虚拟环境的激活脚本和命令入口也包含路径；一般应重建环境。
+本次在同一机器、同一 Python 下重新生成环境配置／激活脚本并修复命令入口，保留依赖，
+再验证模型加载及链路。用户目录下的 `~/.cache/ual_planner/models/` 无需移动。
+
+本次旧构建产物、虚拟环境启动脚本及工作区差异备份在
+`~/.cache/ual_planner/20261127-relocate-k2axwmbi/`，迁移清单为其中的 `migration.json`。
+为避免重新下载，固定版本 SAM3 源码已复制到用户缓存 `~/.cache/ual_planner/sources/`，
+新构建复用源码并重新编译，不再引用旧 `ws_ual` 工作空间的源码路径。
+普通 `./scripts/build_jazzy.sh` 可继续增量构建；彻底清空构建目录后，CMake 默认重新获取依赖源码。
+迁移后五包重建、94 项 CTest、模型加载及实帧检测／EGO／RViz 检查通过，报告见
+`data/validation_relocation_20261127/detection_frame.json`。
 
 ## 标定与时间匹配
 
@@ -170,7 +213,7 @@ RViz 默认保留最近一次匹配结果直到下次更新，这是一帧历史
 无需编译算法或启动检测/分割模型，直接运行：
 
 ```bash
-cd /home/crl/UAL-planner
+cd ~/DDD/UAL-planner
 ./scripts/play_scene_water.sh
 ```
 
@@ -184,7 +227,7 @@ cd /home/crl/UAL-planner
 也可单独回放：
 
 ```bash
-ros2 bag play /home/crl/UAL-planner/data/Scene_Water_20260805_013651_ros2_jazzy --clock
+ros2 bag play "$PWD/data/Scene_Water_20260805_013651_ros2_jazzy" --clock
 ```
 
 新包已经包含 `/left_camera/image` 和 `/livox/lidar/points`。
@@ -223,7 +266,7 @@ ros2 launch pointcloud_voxels scene_water.launch.py \
 检测框只在原图像素坐标中定义；投影、时间匹配和三维栅格与原掩码路径完全相同。
 `config/detector.yaml` 控制权重、类别、阈值、输入尺寸、设备与标注图；
 `config/pointcloud_voxels.yaml` 控制选最大/全部目标、ID/类别筛选和体素。
-RViz 的 `Ship detections` 显示 `/ship/detections_image`。
+RViz 的 `Vehicle detections` 显示 `/ship/detections_image`。
 
 切回实例分割模型（兼容路径）：
 
@@ -271,14 +314,31 @@ ros2 launch pointcloud_voxels scene_water.launch.py \
 
 ## 路径规划
 
-### 为什么没有直接接 EGO-Planner
+### 默认 EGO-Planner 优化核心
 
-本机 `/home/crl/ego-planner` 是 ROS 1 catkin 工程（`roscpp`、`quadrotor_msgs`、
-catkin devel），不能直接链接到 ROS 2 Jazzy。官方 ROS 2 版本位于 ego-planner-swarm 的
-`ros2_version` 分支，本工作区没有该源码；完整接入还需要局部地图/里程计/FSM、世界坐标系、
-目标接口和单独的构建验证。当前 master 的检测/掩码链路工作在 LiDAR 传感器坐标系，
-没有可用的世界系里程计和 TF。因此本轮采用一个自包含的简单 3D A*，不伪装成 EGO-Planner
-的动力学轨迹优化，也不输出控制指令。
+2026-11-27 起默认 `planner_backend:=ego`，按本轮要求保留点云回放与 RViz 展示。
+使用 [官方单机 EGO-Planner](https://github.com/ZJU-FAST-Lab/ego-planner) 的
+B-spline / Rebound / L-BFGS 源码，固定版本
+`bfda51284c8c1b476043255a8145ef925a3778a5`，随本仓库编译成 Python 扩展。
+[来源及适配说明](src/Pointcloud_Voxels/vendor/ego_planner/NOTICE.md) 和上游许可证一并保留。
+不依赖 `/home/crl/ego-planner`、ROS 1 或运行时网络下载。
+
+这是原版单机优化核心的静态点云适配，不是整套 EGO-Swarm ROS 2 FSM。
+当前没有里程计／世界系地图，仍以采集时刻的 LiDAR 系原点为起点。
+完整在线重规划、运动补偿及飞控接入属于后续工作。
+
+```bash
+./scripts/build_jazzy.sh
+source install/jazzy/setup.bash
+# 原有 scene_water / mask_voxels / cluster_bbox 启动命令默认启用 EGO。
+# 显式指定或切回旧 A* 对照：
+ros2 launch pointcloud_voxels scene_water.launch.py planner_backend:=ego
+ros2 launch pointcloud_voxels scene_water.launch.py planner_backend:=astar
+```
+
+构建新增依赖 `libeigen3-dev`、`pybind11-dev`、`python3-dev` 和
+`trajectory_msgs`，已写入安装脚本／包依赖。缺少编译扩展时启动明确报错，
+不会自动切回 A*。`start_path_planner:=false` 仍可关闭规划。
 
 ### 目标点与局部路径
 
@@ -293,26 +353,49 @@ catkin devel），不能直接链接到 ROS 2 Jazzy。官方 ROS 2 版本位于 
    `bbox_target_selection` 选最大体积或最高置信度的 bbox。
 3. 其他 LiDAR 点作为障碍；选中目标点云 AABB 加 `target_exclusion_margin` 后从障碍中排除，
    避免把目标船体自身当成不可达障碍。
-4. 在起点/目标包围盒加边距的规则网格上做 26 邻域 A*，默认分辨率 1 m、障碍膨胀 0.5 m；
-   之后做视线可达的折线简化，发布两端精确等于起点/目标。
+4. 在起点/目标包围盒加边距的占用网格上做 EGO Rebound 优化，默认分辨率 1 m、
+   障碍膨胀 0.5 m。A* 仅为 Rebound 提供避障引导；发布的是优化后的三次 B-spline。
+   起终点精确固定，起终点速度／加速度为零；逐段 Bezier 凸包细分校验完整曲线，
+   再统一拉伸时间，使全曲线欧氏速度／加速度不超过配置上限。
+   显式选 `astar` 时才使用旧折线规划，不生成定时轨迹。
 5. 输出保持在点云原始 `avia_frame`；不伪造世界坐标、TF、里程计或控制指令。
 
 失败时仍发布目标/bbox 标记和空路径，状态包括 `empty_target_cloud`、
 `no_obstacle_cloud`、`no_path` 或 `blocked: ...`。参数在
-[config/pointcloud_voxels.yaml](config/pointcloud_voxels.yaml) 的 `path_planner` 段：
+[config/pointcloud_voxels.yaml](config/pointcloud_voxels.yaml) 的 `ship_path_planner` 段：
 `start_point`、`target_offset`、`resolution`、`obstacle_inflation`、`margin_xy/z`、
-`max_grid_cells` 等。
+`max_grid_cells` 等。EGO 专用参数包括 `ego_max_velocity`（默认 2 m/s）、
+`ego_max_acceleration`（2 m/s²）、`ego_control_point_distance`（1 m）、
+`ego_clearance`（0.5 m）、`ego_sample_period`（0.1 s）。单次最多 250 个控制点区间、
+20000 个输出采样，原生地图最多 200 万格（配置默认 20 万格）。
+`/ship/trajectory` 的 header 保留观测时间，采样时间为相对起点的 `time_from_start`；
+它用于检查和展示，不是按当前时钟发送的飞控命令。失败会同时清空 Path 和定时轨迹。
 
 RViz 的 `Point-cloud bbox (maintained)` 显示 `/ship/bboxes` 的 3D OBB 和
 尺寸/置信度标签；`Planned path` 显示 `/ship/path`；`Path target and selected AABB`
 显示 `/ship/path_markers`（绿色起点、红色目标、选中点云 AABB、青色路径线、状态文字）。
 路径规划随检测结果重复触发；`start_path_planner:=false` 可关闭。
 
-这是局部坐标系内的路径演示，不是闭环飞行控制、避障安全认证或 EGO-Planner 等价实现。
+规划地图沿用单帧观测策略：ROI 外的点不参与，未观测格按空闲处理，目标 AABB 和
+起终点邻域按既有配置清除。目标中心位于物体内部，因此这是局部轨迹演示，
+不代表可直接飞行的安全降落轨迹；当前 bbox 持续化也没有运动补偿。
 
 ## 验证与交接
 
+2026-11-27 EGO 实帧联调：水面包第 300 秒，临时设置船舶类别（仓库默认仍是车辆），
+近似几何下生成 399 个采样点、50.64 m 路径、39.79 s 轨迹；采样最大速度 1.68 m/s、
+加速度 0.91 m/s²，末端等于维护的 bbox 中心，RViz 已订阅路径和 bbox。
+规划日志约 2.4 ms；这是该单帧数据，不能作为复杂场景／实时性能指标。
+报告在 `data/validation_ego_20261127/detection_frame.json`（Git 忽略），
+不据此宣称车辆检测或闭环飞行验收。
+
+本轮五包 Jazzy 构建通过，CTest 汇总 **94 项，0 错误／失败／跳过**。
+新增 EGO 数值测试及 ROS 轨迹检查覆盖绕障、终段障碍、无解、精确端点、动力学上限、
+零距离／竖直路径、参数边界、时间／坐标系拒绝和失败清空；旧 A* 可显式切换。
+
+
 ```bash
+source install/jazzy/setup.bash
 python3 -m unittest discover -s tests -v
 git diff --check
 ```
@@ -330,16 +413,18 @@ colcon test-result --test-result-base build/jazzy --verbose
 真实图像和相同采集时刻点云，启动检测、选点、路径规划和 RViz，检查检测消息、选中点云、
 体素、标注图、路径端点、路径 Marker 和 RViz 的 `/ship/path` 订阅；
 默认使用近似几何、本机 `.venv-yolo` 和已校验权重，既有报告不会覆盖。
+该脚本要求选定帧确实含目标并生成非空路径。车辆模式需要通过 `--bag` 和
+`--start-offset` 指定含车辆的同步数据；直接使用默认水面第 300 秒会因无车辆而无法通过。
 本机本次结果保存在
 [detection_frame.json](data/validation_point_bbox_20261028/detection_frame.json)
 （`data/` 被 Git 忽略）。`scripts/verify_scene_water_pipeline.py` 仍用于 SAM3 掩码兼容路径。
 
-五包 Jazzy 构建通过，CTest 汇总86项、零错误/失败/跳过。
+2026-10-28 的五包 Jazzy 构建通过，CTest 汇总86项、零错误/失败/跳过。
 新增 7 项点云 bbox 生成/维护测试，覆盖投影聚类、PCA/AABB、法向高度、低置信度不更新、
 高置信度替换、跨帧保留/超时、不同区域/类别新 ID 和最大数量限制。
 转换数据的完整计数和2797帧像素校验、回放、安装启动均已验证。
 
-真实单帧检测+点云 bbox+规划链路：第300秒图像 → YOLO11n-OBB 1个 `ship`（0.284）→
+历史船舶模式／A* 的真实单帧检测+点云 bbox+规划链路：第300秒图像 → YOLO11n-OBB 1个 `ship`（0.284）→
 925点 → 466体素（蓝283/绿94/红89）→ 点云 3D bbox `ID1`，尺寸约
 `32.9 × 4.1 × 5.8 m`、883点，中心 `(49.9235, 8.1008, 2.4482)` →
 2个路径点、路径长 50.64 m，规划耗时约 123 ms。点云/bbox/目标/路径时间戳与图像一致，

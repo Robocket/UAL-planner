@@ -74,11 +74,11 @@ mask_voxels:
     max_cluster_points: 200000
     min_box_size: 0.1
 
-# Local 3D A* path from the sensor origin to the selected bbox target.
-# Targets are the 3D bounding-box center of /ship/points.  Outputs remain in
-# the LiDAR frame; this is not a closed-loop controller or EGO-Planner.
-path_planner:
+# EGO-Planner core on a LiDAR snapshot; retained A* is an explicit comparison.
+# No odometry, world-frame map, flight FSM or controller is fabricated.
+ship_path_planner:
   ros__parameters:
+    planner_backend: ego
     target_cloud_topic: /ship/points
     target_cloud_reliability: best_effort
     bbox_target_topic: /ship/bbox_target
@@ -86,6 +86,7 @@ path_planner:
     obstacle_topic: /livox/lidar/points
     pointcloud_reliability: best_effort
     path_topic: /ship/path
+    trajectory_topic: /ship/trajectory
     target_topic: /ship/target
     marker_topic: /ship/path_markers
     status_topic: /ship/path_status
@@ -97,7 +98,7 @@ path_planner:
     start_point: [0.0, 0.0, 0.0]
     target_offset: [0.0, 0.0, 0.0]
 
-    resolution: 1.0              # metres per A* cell
+    resolution: 1.0              # metres per occupancy cell
     obstacle_inflation: 0.5      # mark a 0.5 m neighbourhood around LiDAR points
     target_exclusion_margin: 0.5 # do not treat the target object as an obstacle
     start_clearance: 0.5
@@ -105,7 +106,12 @@ path_planner:
     margin_xy: 5.0
     margin_z: 3.0
     max_grid_cells: 200000
-    smooth_path: true
+    smooth_path: true           # A* comparison only
+    ego_max_velocity: 2.0       # m/s, Euclidean norm bound
+    ego_max_acceleration: 2.0   # m/s^2, Euclidean norm bound
+    ego_control_point_distance: 1.0
+    ego_clearance: 0.5          # optimizer clearance beyond inflated occupancy
+    ego_sample_period: 0.1     # seconds between output samples at most
     sync_slop: 0.2
     obstacle_cache_size: 20
     timestamp_reset_threshold_sec: 30.0

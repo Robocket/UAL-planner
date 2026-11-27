@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish ship detections from a YOLO OBB/detection checkpoint.
+"""Publish target detections from a YOLO OBB/detection checkpoint.
 
 The node is model-backend agnostic between Ultralytics OBB and horizontal
 detection heads.  It never creates or fills an instance mask: downstream
@@ -54,7 +54,7 @@ class YoloDetector(Node):
             'weights': '',
             'weights_sha256': DEFAULT_WEIGHTS_SHA256,
             'task': 'obb',
-            'target_classes': ['ship'],
+            'target_classes': ['small vehicle', 'large vehicle'],
             'confidence_threshold': 0.25,
             'iou_threshold': 0.7,
             'max_detections': 300,

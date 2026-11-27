@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-WORKSPACE_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
+# Resolve compatibility symlinks so one checkout always uses one CMake path.
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+WORKSPACE_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd -P)"
 JAZZY_SETUP="${ROS_JAZZY_SETUP:-/opt/ros/jazzy/setup.bash}"
 
 if [[ ! -r "${JAZZY_SETUP}" ]]; then

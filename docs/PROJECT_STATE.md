@@ -1,11 +1,56 @@
 # master 集成状态
 
-更新日期：2026-10-28（Asia/Shanghai）。本文件只记录本机 master 集成及数据回放，
+更新日期：2026-11-27（Asia/Shanghai）。本文件只记录本机 master 集成及数据回放，
 visual-only 的历史试验和交接仍保存在该分支，不表示其权重/数据已同步到这台电脑。
 
 ## 已完成
 
-- 实际目标为 `/home/crl/UAL-planner`。原 `master` 起点基线为 `bbe2261`；2026-10-28
+- 2026-11-27 工作空间已由 `/home/crl/UAL-planner` 整体搬到
+  `/home/crl/DDD/UAL-planner`；旧路径保留兼容软链接，当前真实工作目录以新路径为准。
+  `.git`、未提交 EGO／车辆检测修改、29 GiB 数据和 Python 依赖均保留；数据目录 inode 未变。
+  旧 build/install/log、环境入口及 Git 差异备份位于
+  `~/.cache/ual_planner/20261127-relocate-k2axwmbi/`，未删除原始数据或提交／推送。
+  构建与播放脚本解析物理根路径，VS Code 改为 `${workspaceFolder}/src`；
+  同机重新生成 venv 配置／激活脚本并更新命令入口路径。
+  SAM3 固定版本源码复制到用户 `.cache/ual_planner/sources/`，在新目录重新编译全部包。
+  验证：五包重建、94 项 CTest 零错误／失败／跳过；隔离环境中的包和 EGO 扩展均从新路径加载，
+  新 build/install 中没有旧根路径的软链接或 CMake 缓存。模型、pip 和环境入口可用。
+  新位置实帧检测／bbox／EGO／RViz 检查通过，仍为 399 点、50.64 m，证据位于
+  `data/validation_relocation_20261127/detection_frame.json`（临时船舶配置；默认车辆未改）。
+
+
+- 2026-11-27 按用户确认的“替换算法，保留回放和 RViz”范围，默认规划改为
+  EGO-Planner 单机 B-spline / Rebound / L-BFGS 核心；原版提交固定为
+  `bfda51284c8c1b476043255a8145ef925a3778a5`，源码、许可证及适配说明在
+  `src/Pointcloud_Voxels/vendor/ego_planner/`。用 Eigen + pybind11 在 Jazzy 构建，
+  不链接 ROS 1；不依赖原本机 EGO 检出，不在启动时下载代码。
+  `planner_backend:=ego|astar` 暴露到三个检测／聚类入口，默认 `ego`；
+  优化失败发布空结果，不自动回退 A*。
+  保留 bbox 目标、Path 与 Marker，新增 `/ship/trajectory` 的相对时间及位置／速度／加速度。
+  固定起终点及零起终速度／加速度，完整曲线凸包碰撞检查，时间拉伸满足欧氏动力学上限。
+  修正 YAML 节点键 `path_planner` 为实际的 `ship_path_planner`，使参数及 Scene_Water QoS 生效。
+  实帧：临时船舶类别配置、水面第 300 秒、原 header／frame，输出 399 点、50.64 m、
+  39.79 s，采样峰值速度 1.68 m/s、加速度 0.91 m/s²；终点等于 bbox 中心，RViz 订阅通过。
+  证据：`data/validation_ego_20261127/detection_frame.json` 和日志，仓库车辆默认配置保持不变。
+  本次接的是静态点云优化适配，不是完整 EGO-Swarm FSM、里程计融合或飞控；
+  未观测格为空闲、目标 AABB／起终点邻域清除等演示策略仍保留。
+  五包 Jazzy 构建通过；CTest **94 项、0 错误／失败／跳过**。EGO 数值测试覆盖绕障、
+  最后 1/3 障碍、无解、零距离／竖直路径、端点及动力学约束、参数及资源上限；
+  原生 ROS 检查覆盖采样时间／导数、失败清空、时戳／frame 拒绝及 A* 对照。
+
+
+- 2026-11-27 按用户要求将检测默认类别切换为 `small vehicle`、`large vehicle`；
+  YAML 与检测节点直接运行的默认值同步，RViz 显示名称改为车辆/目标。
+  本地 YOLO11n-OBB 权重元数据确认车辆类别 ID 为 10、9，继续复用已校验的权重。
+  节点名和 `/ship/*` 接口保持兼容；下游 `target_class_name` 为空，允许两种车辆类别进入体素及规划。
+  对 Scene_Water 在 0..330 秒每 30 秒抽样，共 12 帧，各以 640/1024 输入推理，
+  阈值 0.25，24 次均未检出车辆；查看第 300 秒图像为船舶画面。
+  这只能说明类别兼容和此批抽样结果，不能说明车辆精度合格或模型必须升级。
+  证据在 Git 忽略的 `data/validation_vehicle_20261127/sampling.json`；尚需实际车辆样本评估。
+  检测解码 4 项测试通过；原生 ROS 检测节点加载新配置后，第 300 秒图像正常发布空检测及
+  1280×1024 标注图，保留原 header（`native_detector.json`）。未据此宣称车辆选点/规划验收。
+
+- 历史集成目录为 `/home/crl/UAL-planner`（当前为迁移兼容链接）。原 `master` 起点基线为 `bbe2261`；2026-10-28
   主功能集成为 `e2ec2c4`，已推送到 `origin/master`；后续交接文档更新随新提交推送。
   任务开始曾检出 `visual-only`，只读检查期间工作区从外部切到干净 master，未由本任务切分支。
   `/home/crl/ws_ual/UAL-planner` 的 `ros1` 检出及原 Noetic 点云算法均未修改。
@@ -241,7 +286,7 @@ visual-only 的历史试验和交接仍保存在该分支，不表示其权重/�
 1. 构建、测试、安装启动和近似几何下的单帧检测/掩码/局部路径链路已完成；尚未给出全 bag
    识别率、漏检率、测距误差或路径安全性，没有真值不能作精度验收。YOLO11n-OBB 单帧 CPU
    预热后约 0.04 秒，但未测全 bag/端到端实时性；SAM3 Q4_0 的约 30 秒/帧仍不满足逐帧实时。
-   当前 A* 单帧约 0.1 秒，未做高速动态障碍、长距离或复杂海况测试。
+   历史 A* 单帧约 0.1 秒；当前 EGO 单帧记录见本文件开头，未做高速动态障碍或复杂海况测试。
 2. 正式几何仍需实际相机/镜头型号、内参畸变和相对偏航/平移标定。
    用户指定的共点俯视及代表规格可供近似联调，不能取代正式标定；不要直接把 calibration_confirmed 改为 true。
 3. 已核查图像/点云 header 可同步；若后续接世界系 TF，仍需协调 bag clock 与 header 的公共时基。
@@ -251,7 +296,7 @@ visual-only 的历史试验和交接仍保存在该分支，不表示其权重/�
    两份 5.2 GB 损坏备份仍保留，本次未尝试全文件重新修复，不宣称其中额外记录已恢复。
 5. 本次按检测框或真实像素掩码选择雷达回波，不解决框内背景/遮挡深度歧义、跨帧关联、
    跟踪、融合、测距真值或安全降落判定。检测框不是实例轮廓真值，稀疏与斜面造成的空面仍需数据验收。
-   路径规划以 LiDAR 原点和维护的点云 3D bbox 中心为输入，未接 EGO-Planner、里程计闭环、
+   路径规划以 LiDAR 原点和维护的点云 3D bbox 中心为输入，已接 EGO 优化核心，未接里程计闭环、
    飞控或世界系 TF；路径终点位于目标物体 bbox 内，不能直接当作安全降落点。3D bbox 持续化
    没有运动补偿，目标/相机移动时只有更高置信度观测才能更新；超时参数不是永久记忆。
    默认 Marker 显示最近一次有效采集，不是实时跟踪的船体位置。

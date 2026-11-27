@@ -2,8 +2,8 @@
 # One command to load Jazzy, replay the converted bag and display camera/LiDAR.
 set -euo pipefail
 
-PLAY_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-PLAY_REPO_ROOT="$(cd -- "${PLAY_SCRIPT_DIR}/.." && pwd)"
+PLAY_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+PLAY_REPO_ROOT="$(cd -- "${PLAY_SCRIPT_DIR}/.." && pwd -P)"
 PLAY_JAZZY_SETUP="${ROS_JAZZY_SETUP:-/opt/ros/jazzy/setup.bash}"
 PLAY_LAUNCH="${PLAY_REPO_ROOT}/launch/play_scene_water.launch.py"
 

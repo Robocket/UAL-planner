@@ -11,17 +11,19 @@ import time
 import numpy as np
 import rclpy
 from builtin_interfaces.msg import Duration
-from geometry_msgs.msg import Point, PointStamped, PoseStamped
+from geometry_msgs.msg import Point, PointStamped, PoseStamped, Transform, Twist, Vector3
 from nav_msgs.msg import Path
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import PointCloud2
 from std_msgs.msg import ColorRGBA, String
+from trajectory_msgs.msg import MultiDOFJointTrajectory, MultiDOFJointTrajectoryPoint
 from visualization_msgs.msg import Marker, MarkerArray
 
 from .core import filter_points
-from .planning import plan_path, point_bounds
+from .ego import plan_ego, require_native
+from .planning import plan_path, planning_grid, point_bounds
 from .transport import CloudCache, read_xyz, stamp_ns
 
 
@@ -29,6 +31,7 @@ class PathPlannerNode(Node):
     def __init__(self):
         super().__init__('ship_path_planner')
         defaults = {
+            'planner_backend': 'ego',
             'target_cloud_topic': '/ship/points',
             'target_cloud_reliability': 'best_effort',
             'bbox_target_topic': '/ship/bbox_target',
@@ -36,6 +39,7 @@ class PathPlannerNode(Node):
             'obstacle_topic': '/livox/lidar/points',
             'pointcloud_reliability': 'best_effort',
             'path_topic': '/ship/path',
+            'trajectory_topic': '/ship/trajectory',
             'target_topic': '/ship/target',
             'marker_topic': '/ship/path_markers',
             'status_topic': '/ship/path_status',
@@ -51,6 +55,11 @@ class PathPlannerNode(Node):
             'margin_z': 3.0,
             'max_grid_cells': 200000,
             'smooth_path': True,
+            'ego_max_velocity': 2.0,
+            'ego_max_acceleration': 2.0,
+            'ego_control_point_distance': 1.0,
+            'ego_clearance': 0.5,
+            'ego_sample_period': 0.1,
             'sync_slop': 0.2,
             'obstacle_cache_size': 20,
             'timestamp_reset_threshold_sec': 30.0,
@@ -65,6 +74,15 @@ class PathPlannerNode(Node):
             self.declare_parameter(name, value)
         p = {name: self.get_parameter(name).value for name in defaults}
         self.cfg = p
+
+        if p['planner_backend'] not in ('ego', 'astar'):
+            raise ValueError('planner_backend must be ego or astar')
+        if p['planner_backend'] == 'ego':
+            require_native()
+        for name in ('ego_max_velocity', 'ego_max_acceleration',
+                     'ego_control_point_distance', 'ego_clearance', 'ego_sample_period'):
+            if not np.isfinite(float(p[name])) or float(p[name]) <= 0.0:
+                raise ValueError(f'{name} must be finite and positive')
 
         if p['target_cloud_reliability'] not in ('best_effort', 'reliable'):
             raise ValueError('target_cloud_reliability must be best_effort or reliable')
@@ -92,10 +110,10 @@ class PathPlannerNode(Node):
             raise ValueError('target_offset must contain three finite values')
         # Validate ROI and planning parameters before any sensor message.
         filter_points(np.empty((0, 3)), p['roi_min'], p['roi_max'])
-        plan_path(self.start_point, self.start_point + np.array([1.0, 0.0, 0.0]), [],
-                  p['resolution'], p['obstacle_inflation'], p['margin_xy'],
-                  p['margin_z'], p['start_clearance'], p['goal_clearance'],
-                  p['max_grid_cells'], p['smooth_path'])
+        planning_grid(self.start_point, self.start_point + np.array([1.0, 0.0, 0.0]), [],
+                      p['resolution'], p['obstacle_inflation'], p['margin_xy'],
+                      p['margin_z'], p['start_clearance'], p['goal_clearance'],
+                      p['max_grid_cells'])
 
         self.cache = CloudCache(int(p['obstacle_cache_size']),
                                 float(p['timestamp_reset_threshold_sec']))
@@ -105,6 +123,8 @@ class PathPlannerNode(Node):
         self.last_log = 0.0
 
         self.path_pub = self.create_publisher(Path, p['path_topic'], 1)
+        self.trajectory_pub = self.create_publisher(
+            MultiDOFJointTrajectory, p['trajectory_topic'], 1)
         self.target_pub = self.create_publisher(PointStamped, p['target_topic'], 1)
         self.marker_pub = self.create_publisher(MarkerArray, p['marker_topic'], 1)
         self.status_pub = self.create_publisher(String, p['status_topic'], 1)
@@ -134,7 +154,7 @@ class PathPlannerNode(Node):
                 )),
             )
         self.get_logger().info(
-            f"target={p['target_cloud_topic']} obstacle={p['obstacle_topic']} -> "
+            f"backend={p['planner_backend']} target={p['target_cloud_topic']} obstacle={p['obstacle_topic']} -> "
             f"{p['path_topic']}, {p['marker_topic']}"
         )
 
@@ -216,7 +236,7 @@ class PathPlannerNode(Node):
                 )
                 obstacles = obstacles[keep]
             started = time.perf_counter()
-            result = plan_path(
+            planning_args = (
                 self.start_point, target, obstacles,
                 float(self.cfg['resolution']),
                 float(self.cfg['obstacle_inflation']),
@@ -225,8 +245,18 @@ class PathPlannerNode(Node):
                 float(self.cfg['start_clearance']),
                 float(self.cfg['goal_clearance']),
                 int(self.cfg['max_grid_cells']),
-                bool(self.cfg['smooth_path']),
             )
+            if self.cfg['planner_backend'] == 'ego':
+                result = plan_ego(
+                    *planning_args,
+                    max_velocity=float(self.cfg['ego_max_velocity']),
+                    max_acceleration=float(self.cfg['ego_max_acceleration']),
+                    control_point_distance=float(self.cfg['ego_control_point_distance']),
+                    clearance=float(self.cfg['ego_clearance']),
+                    sample_period=float(self.cfg['ego_sample_period']),
+                )
+            else:
+                result = plan_path(*planning_args, smooth=bool(self.cfg['smooth_path']))
             elapsed = time.perf_counter() - started
             if result is None:
                 self._publish_failure(message.header, 'no_path', target, (lower, upper))
@@ -234,13 +264,14 @@ class PathPlannerNode(Node):
                 return
             self._publish_success(
                 message.header, target, lower, upper, result, elapsed)
-        except (ValueError, TypeError, OverflowError) as error:
+        except (ValueError, TypeError, OverflowError, RuntimeError) as error:
             self._publish_failure(message.header, f'blocked: {error}', target, bounds)
             self._warn(f'Path planning rejected: {error}')
 
     def _publish_failure(self, header, status, target, bounds):
         self.last_status = status
         self._publish_path(header, np.empty((0, 3)))
+        self._publish_trajectory(header, None)
         if target is not None:
             self._publish_target(header, target)
         self._publish_markers(header, target, bounds, np.empty((0, 3)), status, 0.0)
@@ -250,17 +281,19 @@ class PathPlannerNode(Node):
     def _publish_success(self, header, target, lower, upper, result, elapsed):
         self.last_status = 'ok'
         self._publish_path(header, result.waypoints)
+        self._publish_trajectory(header, result)
         self._publish_target(header, target)
         self._publish_markers(
             header, target, (lower, upper), result.waypoints, 'ok', result.length)
         self._publish_status(
-            f'ok waypoints={len(result.waypoints)} length={result.length:.2f}m')
+            f"ok backend={self.cfg['planner_backend']} "
+            f'waypoints={len(result.waypoints)} length={result.length:.2f}m')
         now = time.monotonic()
         if now - self.last_log >= 2.0:
             self.get_logger().info(
                 f'path ok: target=({target[0]:.2f},{target[1]:.2f},{target[2]:.2f}) '
                 f'points={len(result.waypoints)} length={result.length:.2f}m '
-                f'visited={result.visited} plan={elapsed * 1000:.1f}ms'
+                f"backend={self.cfg['planner_backend']} plan={elapsed * 1000:.1f}ms"
             )
             self.last_log = now
 
@@ -282,6 +315,28 @@ class PathPlannerNode(Node):
         message.point = Point(
             x=float(target[0]), y=float(target[1]), z=float(target[2]))
         self.target_pub.publish(message)
+
+    def _publish_trajectory(self, header, result):
+        # Observation stamp and relative sample times describe a replay
+        # trajectory. This topic is not a flight-controller command stream.
+        message = MultiDOFJointTrajectory(header=header, joint_names=['base_link'])
+        if result is not None and self.cfg['planner_backend'] == 'ego':
+            for position, velocity, acceleration, seconds in zip(
+                    result.waypoints, result.velocities, result.accelerations,
+                    result.time_from_start):
+                transform = Transform(translation=Vector3(
+                    x=float(position[0]), y=float(position[1]), z=float(position[2])))
+                transform.rotation.w = 1.0
+                nanos = int(round(float(seconds) * 1e9))
+                message.points.append(MultiDOFJointTrajectoryPoint(
+                    transforms=[transform],
+                    velocities=[Twist(linear=Vector3(
+                        x=float(velocity[0]), y=float(velocity[1]), z=float(velocity[2])))],
+                    accelerations=[Twist(linear=Vector3(
+                        x=float(acceleration[0]), y=float(acceleration[1]), z=float(acceleration[2])))],
+                    time_from_start=Duration(sec=nanos // 10**9, nanosec=nanos % 10**9),
+                ))
+        self.trajectory_pub.publish(message)
 
     def _publish_status(self, status):
         self.status_pub.publish(String(data=status))
@@ -346,7 +401,7 @@ class PathPlannerNode(Node):
         label.pose.position = Point(
             x=float(anchor[0]), y=float(anchor[1]),
             z=float(anchor[2] + float(p['label_height'])))
-        label.text = f'PATH {status} len={length:.1f}m'
+        label.text = f"{p['planner_backend'].upper()} {status} len={length:.1f}m"
         markers.append(label)
         self.marker_pub.publish(MarkerArray(markers=markers))
 

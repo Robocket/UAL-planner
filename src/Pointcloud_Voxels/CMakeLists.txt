@@ -3,7 +3,25 @@ project(pointcloud_voxels)
 
 find_package(ament_cmake REQUIRED)
 find_package(ament_cmake_python REQUIRED)
+find_package(Eigen3 REQUIRED)
+find_package(Python3 REQUIRED COMPONENTS Interpreter Development.Module)
+find_package(pybind11 REQUIRED)
 ament_python_install_package(${PROJECT_NAME})
+
+pybind11_add_module(_ego_native
+  native/ego_bindings.cpp
+  vendor/ego_planner/src/bspline_optimizer.cpp
+  vendor/ego_planner/src/uniform_bspline.cpp
+)
+target_compile_features(_ego_native PRIVATE cxx_std_17)
+target_compile_options(_ego_native PRIVATE -O2)
+target_include_directories(_ego_native PRIVATE
+  native/include vendor/ego_planner/include)
+target_link_libraries(_ego_native PRIVATE Eigen3::Eigen)
+# ament's symlink package directory also contains the compiled extension.
+install(TARGETS _ego_native LIBRARY DESTINATION "${PYTHON_INSTALL_DIR}/${PROJECT_NAME}")
+install(FILES vendor/ego_planner/LICENSE vendor/ego_planner/NOTICE.md
+  DESTINATION share/${PROJECT_NAME}/ego_planner)
 
 install(PROGRAMS
   scripts/mask_voxels_node
@@ -26,6 +44,7 @@ if(BUILD_TESTING)
   ament_add_pytest_test(test_detector_core ../../tests/test_detector_core.py)
   ament_add_pytest_test(test_voxel_transport ../../tests/test_voxel_transport.py)
   ament_add_pytest_test(test_planning ../../tests/test_planning.py)
+  ament_add_pytest_test(test_ego_planning ../../tests/test_ego_planning.py)
   ament_add_pytest_test(test_pointcloud_bbox ../../tests/test_pointcloud_bbox.py)
   ament_add_pytest_test(test_voxel_ros ../../tests/test_ros_voxel_node.py
     TIMEOUT 90
