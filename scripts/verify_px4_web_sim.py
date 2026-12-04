@@ -8,12 +8,13 @@ import asyncio
 import json
 import math
 import os
+import re
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(ROOT / "sim/browsers"))
-from playwright.async_api import async_playwright
+from playwright.async_api import async_playwright, expect
 
 
 async def main():
@@ -47,13 +48,14 @@ async def main():
             await wait("ready", lambda s: s["ready"])
             await wait("battery telemetry", lambda s: s.get('power', {}).get('battery', {}).get('available')
                        and s['power']['battery']['remaining_percent'] is not None)
-            await page.wait_for_function('document.getElementById("batteryRemaining").textContent !== "—"')
+            await expect(page.locator('#batteryRemaining')).not_to_have_text('—')
             assert await page.locator('#throttle').inner_text() == '0.0'
             await page.locator("#takeoff").click(timeout=10000)
             await wait("takeoff 2 m", lambda s: s["armed"] and s["operation"] == "hold" and abs(s["height"] - 2) < 0.3)
             await wait("hover thrust telemetry", lambda s: s.get('power', {}).get('throttle_percent') is not None
                        and 0 < s['power']['throttle_percent'] <= 100)
-            await page.wait_for_function('Number(document.getElementById("throttle").textContent) > 0')
+            await expect(page.locator('#throttle')).not_to_have_text(re.compile(r'^(?:—|0(?:\.0*)?)$'))
+            assert float(await page.locator('#throttle').inner_text()) > 0
             await page.locator('[data-view="waypoint"]').click()
             await page.locator('[name="north"]').fill("2")
             await page.locator('[name="east"]').fill("1")

@@ -74,6 +74,10 @@ def stop():
 
 def check_port(port, kind, host="127.0.0.1"):
     with socket.socket(socket.AF_INET, kind) as sock:
+        if kind == socket.SOCK_STREAM:
+            # Match aiohttp's listener: old HTTP connections in TIME_WAIT must
+            # not prevent a clean restart, while active listeners still conflict.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             sock.bind((host, port))
         except OSError as error:
@@ -117,6 +121,16 @@ def start(headless, no_web=False):
     check_port(8889, socket.SOCK_DGRAM)
     REGISTRY.parent.mkdir(parents=True, exist_ok=True)
     (SIM / "logs").mkdir(exist_ok=True)
+    sitl_parameters = {
+        "COM_RC_IN_MODE": "4", "COM_RCL_EXCEPT": "4",
+        "COM_OF_LOSS_T": "0.5", "COM_OBL_RC_ACT": "4", "NAV_DLL_ACT": "0",
+    }
+    # rcS imports PX4_PARAM_* before the x500 airframe defaults. On a clean
+    # parameter store NAV_DLL_ACT=0 can be replaced by set-default ... 2.
+    # Reapply this simulator's configuration after the standard startup script.
+    startup = SIM / "runtime/rcS.web-sim"
+    startup.write_text('#!/bin/sh\n. "${R}etc/init.d-posix/rcS"\n'
+                       + ''.join(f'param set {name} {value}\n' for name, value in sitl_parameters.items()))
     processes = []
 
     def launch(name, command, cwd=ROOT, extra=None):
@@ -130,13 +144,11 @@ def start(headless, no_web=False):
 
     try:
         launch("agent", [str(agent), "udp4", "-p", "8889"])
-        launch("px4", [str(px4), "-d"], build / "rootfs", {
+        launch("px4", [str(px4), "-d", "-s", str(startup)], build / "rootfs", {
             "PX4_SIM_MODEL": "gz_x500", "PX4_GZ_WORLD": "default",
             "PX4_GZ_FOLLOW": "" if headless else "1",
             "HEADLESS": "1",
-            "PX4_PARAM_COM_RC_IN_MODE": "4", "PX4_PARAM_COM_RCL_EXCEPT": "4",
-            "PX4_PARAM_COM_OF_LOSS_T": "0.5", "PX4_PARAM_COM_OBL_RC_ACT": "4",
-            "PX4_PARAM_NAV_DLL_ACT": "0",
+            **{f"PX4_PARAM_{name}": value for name, value in sitl_parameters.items()},
         })
         if not headless:
             launch("gazebo_gui", ["gz", "sim", "-g"])

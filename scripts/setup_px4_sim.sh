@@ -24,16 +24,26 @@ sim/venv/bin/python -m pip install -r scripts/requirements_px4_sim.txt > sim/log
 export PATH="$ROOT/sim/venv/bin:$PATH" GZ_DISTRO=harmonic
 JOBS=${UAL_BUILD_JOBS:-2}
 
+retry_network() {
+  local attempt
+  for attempt in 1 2 3; do
+    if "$@"; then return 0; fi
+    echo "网络下载失败（第 $attempt/3 次），保留已有缓存。" >&2
+    if [[ $attempt != 3 ]]; then sleep 2; fi
+  done
+  return 1
+}
+
 clone_pinned() {
   local url=$1 ref=$2 commit=$3 path=$4
   if [[ ! -d "$path/.git" ]]; then
-    git clone --depth 1 --branch "$ref" "$url" "$path"
+    retry_network git clone --depth 1 --branch "$ref" "$url" "$path"
   fi
   if [[ "$(git -C "$path" rev-parse HEAD)" != "$commit" ]]; then
     if [[ -n "$(git -C "$path" status --porcelain)" ]]; then
       echo "$path 存在修改，无法切换到固定版本 $commit" >&2; exit 1
     fi
-    git -C "$path" fetch --depth 1 origin "$commit"
+    retry_network git -C "$path" fetch --depth 1 origin "$commit"
     git -C "$path" checkout --detach "$commit"
   fi
 }
@@ -43,10 +53,19 @@ clone_pinned https://github.com/PX4/px4_msgs.git release/1.16 \
   392e831c1f659429ca83902e66820d7094591410 sim/ros_ws/src/px4_msgs
 clone_pinned https://github.com/eProsima/Micro-XRCE-DDS-Agent.git v2.4.3 \
   73622810d984349b80bbac0ef55fc0b694d62222 sim/sources/Micro-XRCE-DDS-Agent
-git -C sim/sources/PX4-Autopilot submodule update --init --recursive --depth 1 --jobs "$JOBS" \
+retry_network git -C sim/sources/PX4-Autopilot submodule update --init --recursive --depth 1 --jobs "$JOBS" \
   src/modules/mavlink/mavlink src/drivers/gps/devices src/lib/events/libevents \
   src/lib/heatshrink/heatshrink src/modules/uxrce_dds_client/Micro-XRCE-DDS-Client \
   Tools/simulation/gz > sim/logs/px4-submodules.log 2>&1
+# A failed parallel fetch can leave an initialized submodule with HEAD but no
+# index or checked-out files. Git then skips it on retry when HEAD already matches.
+# Repair only that completely empty state; never reset a user's edited worktree.
+git -C sim/sources/PX4-Autopilot submodule foreach --quiet --recursive '
+  index=$(git rev-parse --git-path index)
+  if [ ! -f "$index" ] && [ -z "$(find . -mindepth 1 -maxdepth 1 ! -name .git -print -quit)" ]; then
+    git checkout HEAD -- .
+  fi
+' >> sim/logs/px4-submodules.log 2>&1
 echo '编译 DDS 通信代理…'
 # Jazzy ships Fast-DDS 2.14 and Fast-CDR 2.2, matching agent 2.4.3.
 # Disable optional agent logging to avoid spdlog/fmt 9 formatter incompatibility.
@@ -58,6 +77,11 @@ cmake --build sim/build/agent -j "$JOBS" >> sim/logs/agent-build.log 2>&1
 cmake --install sim/build/agent >> sim/logs/agent-build.log 2>&1
 echo '编译 PX4 SITL 与 Gazebo 插件…'
 python3 scripts/configure_px4_telemetry.py sim/sources/PX4-Autopilot
+if [[ -f sim/sources/PX4-Autopilot/build/px4_sitl_default/CMakeCache.txt ]]; then
+  # Re-detect optional plugins when the container/system dependencies change.
+  cmake -S sim/sources/PX4-Autopilot -B sim/sources/PX4-Autopilot/build/px4_sitl_default \
+    > sim/logs/px4-configure.log 2>&1
+fi
 make -C sim/sources/PX4-Autopilot -j"$JOBS" px4_sitl_default > sim/logs/px4-build.log 2>&1
 echo '编译 px4_msgs…'
 export CMAKE_BUILD_PARALLEL_LEVEL="$JOBS" MAKEFLAGS="-j$JOBS"

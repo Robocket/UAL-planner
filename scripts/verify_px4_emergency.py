@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""SITL fault injection: pause the entire ground process, then invoke a local service.
+"""SITL fault injection: interrupt the ground process, then invoke a local service.
 
 Run after sourcing ROS + sim/ros_ws/install/setup.bash with sim/venv/bin/python.
 Uses only this workspace's registered web PID; resumes it in a finally block.
+With --docker, terminate the container's web child and start a separate ground
+container to recover. Run from the host's ROS/Playwright validation environment.
 """
+import argparse
 import asyncio
 import contextlib
 import json
 import math
 import os
 import signal
+import subprocess
 import time
 from pathlib import Path
 
@@ -23,11 +27,37 @@ os.environ["ROS_AUTOMATIC_DISCOVERY_RANGE"] = "LOCALHOST"
 from playwright.async_api import async_playwright
 
 
-async def main():
-    registry = json.loads((ROOT / "sim/runtime/processes.json").read_text())
+async def main(docker_mode=False):
+    compose = [str(ROOT / 'scripts/docker.sh'), 'compose']
+
+    def docker_exec(*args):
+        return subprocess.check_output(compose + ['exec', '-T', '--user',
+            f'{os.getuid()}:{os.getgid()}', 'sim', *args], text=True)
+
+    registry = json.loads(docker_exec('cat', 'sim/runtime/processes.json') if docker_mode
+                          else (ROOT / "sim/runtime/processes.json").read_text())
     web = next(record for record in registry if record["name"] == "web")
-    stat = Path(f'/proc/{web["pid"]}/stat').read_text().rsplit(")", 1)[1].split()
-    assert stat[19] == web["start"], "Registered web PID changed"
+
+    def web_stat():
+        path = f'/proc/{web["pid"]}/stat'
+        value = docker_exec('cat', path) if docker_mode else Path(path).read_text()
+        return value.rsplit(')', 1)[1].split()
+
+    def interrupt_ground():
+        assert web_stat()[19] == web["start"], "Registered web PID changed"
+        if docker_mode:
+            docker_exec('kill', '-TERM', str(web['pid']))
+        else:
+            os.kill(web['pid'], signal.SIGSTOP)
+
+    def restore_ground():
+        if docker_mode:
+            subprocess.run([str(ROOT / 'scripts/docker.sh'), 'web'], check=True)
+        else:
+            assert web_stat()[19] == web['start'], 'Registered web PID changed'
+            os.kill(web['pid'], signal.SIGCONT)
+
+    assert web_stat()[19] == web["start"], "Registered web PID changed"
     rclpy.init(args=[], domain_id=83)
     node = rclpy.create_node("ual_emergency_validation")
     state = {}
@@ -71,15 +101,16 @@ async def main():
             assert not state["emergency"]["active"] and state["link_age"] < 1
             assert math.hypot(state["north"] - 4, state["east"] - 3) < .3
             report["checks"].append({"name": "phone closed, publisher still healthy", "state": dict(state)})
-            # No HTTP, WebSocket, ROS publishing, shutdown callback or emergency
-            # action can execute inside the suspended ground process.
-            os.kill(web["pid"], signal.SIGSTOP)
+            # Native runs freeze without shutdown callbacks. Docker runs exit
+            # the child to also verify the supervisor preserves onboard safety.
+            interrupt_ground()
             suspended = True
             await wait("ground process stopped -> onboard return", lambda s: s["operation"] == "emergency_hold" and math.hypot(s["north"], s["east"]) < .5)
             assert state["armed"] and abs(state["height"] - altitude) < .4
             assert state["emergency"]["source"] == "control_link_watchdog"
-            assert Path(f'/proc/{web["pid"]}/stat').read_text().rsplit(")", 1)[1].split()[0] == "T"
-            os.kill(web["pid"], signal.SIGCONT)
+            if not docker_mode:
+                assert web_stat()[0] == "T"
+            restore_ground()
             suspended = False
             await asyncio.sleep(2.5)
             assert state["operation"] == "emergency_hold", "Reconnect or queued packets cancelled safety action"
@@ -106,7 +137,7 @@ async def main():
             report["passed"] = True
         finally:
             if suspended:
-                os.kill(web["pid"], signal.SIGCONT)
+                restore_ground()
             if state.get("armed"):
                 if page.is_closed():
                     page = await browser.new_page()
@@ -126,4 +157,6 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--docker', action='store_true', help='Terminate the container web child instead of pausing the native gateway')
+    asyncio.run(main(docker_mode=parser.parse_args().docker))

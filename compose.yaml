@@ -1,0 +1,97 @@
+x-environment: &environment
+  UAL_UID: ${UAL_UID:-1000}
+  UAL_GID: ${UAL_GID:-1000}
+  UAL_BUILD_JOBS: ${UAL_BUILD_JOBS:-2}
+  CMAKE_BUILD_PARALLEL_LEVEL: ${UAL_BUILD_JOBS:-2}
+  MAKEFLAGS: -j${UAL_BUILD_JOBS:-2}
+  ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-0}
+  ROS_AUTOMATIC_DISCOVERY_RANGE: ${ROS_AUTOMATIC_DISCOVERY_RANGE:-LOCALHOST}
+  UAL_PX4_DOMAIN_ID: ${UAL_PX4_DOMAIN_ID:-83}
+  UAL_CONTROL_DOMAIN_ID: ${UAL_CONTROL_DOMAIN_ID:-84}
+  UAL_CONTROL_DISCOVERY_RANGE: ${UAL_CONTROL_DISCOVERY_RANGE:-SUBNET}
+  ROS_STATIC_PEERS: ${ROS_STATIC_PEERS:-}
+  UAL_NAMESPACE: ${UAL_NAMESPACE:-ual_sim}
+  UAL_WEB_HOST: ${UAL_WEB_HOST:-0.0.0.0}
+  UAL_WEB_PORT: ${UAL_WEB_PORT:-8765}
+
+x-common: &common
+  init: true
+  network_mode: host
+  # Fast DDS may select shared memory for peers on the same host.
+  ipc: host
+  working_dir: /workspace/UAL-planner
+  environment: *environment
+  volumes:
+    - .:/workspace/UAL-planner
+    - ${UAL_DOCKER_STATE:-./.docker-data/native}/build:/workspace/UAL-planner/build
+    - ${UAL_DOCKER_STATE:-./.docker-data/native}/install:/workspace/UAL-planner/install
+    - ${UAL_DOCKER_STATE:-./.docker-data/native}/log:/workspace/UAL-planner/log
+    - ${UAL_DOCKER_STATE:-./.docker-data/native}/sim:/workspace/UAL-planner/sim
+    - ${UAL_DOCKER_STATE:-./.docker-data/native}/yolo:/workspace/UAL-planner/.venv-yolo
+    - ${UAL_DOCKER_STATE:-./.docker-data/native}/home:/home/ual
+  stop_grace_period: 30s
+
+services:
+  dev:
+    <<: *common
+    image: ual-planner:planner
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: planner
+    command: [bash, -c, './scripts/build_jazzy.sh --executor sequential && exec sleep infinity']
+
+  web:
+    <<: *common
+    profiles: [control]
+    image: ual-planner:ground
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: ground
+    command: [./scripts/px4_control.sh, ground]
+    healthcheck:
+      test: [CMD, python3, docker/healthcheck.py, web]
+      interval: 10s
+      timeout: 3s
+      start_period: 15s
+      retries: 3
+
+  sim:
+    <<: *common
+    profiles: [sim]
+    image: ual-planner:sim
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: sim
+    environment:
+      <<: *environment
+      UAL_SIM_NO_WEB: ${UAL_SIM_NO_WEB:-0}
+    command: [python3, docker/run_sim.py]
+    healthcheck:
+      test: [CMD, python3, docker/healthcheck.py, sim]
+      interval: 10s
+      timeout: 3s
+      start_period: 60s
+      retries: 3
+
+  onboard:
+    <<: *common
+    profiles: [onboard]
+    image: ual-planner:sim
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: sim
+    command: [./scripts/px4_control.sh, onboard]
+
+  watchdog:
+    <<: *common
+    profiles: [onboard]
+    image: ual-planner:ground
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: ground
+    command: [./scripts/px4_control.sh, watchdog]

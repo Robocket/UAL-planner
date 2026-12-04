@@ -1,0 +1,9 @@
+# Optional Linux X11/XWayland access. Keep it out of headless deployments.
+services:
+  dev:
+    environment:
+      DISPLAY: ${DISPLAY:-:0}
+      QT_X11_NO_MITSHM: "1"
+      LIBGL_ALWAYS_SOFTWARE: "1"
+    volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix:ro
