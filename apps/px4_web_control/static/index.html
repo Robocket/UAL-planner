@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#142d3c" />
+    <title>UAL · 飞行控制</title>
+    <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/static/styles.css" />
+    <script defer src="/static/app.js"></script>
+  </head>
+  <body>
+    <svg class="icon-definitions" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="icon-flight" viewBox="0 0 24 24"><path d="M7 7l10 10M7 17L17 7"/><circle cx="5" cy="5" r="3"/><circle cx="19" cy="5" r="3"/><circle cx="5" cy="19" r="3"/><circle cx="19" cy="19" r="3"/></symbol>
+      <symbol id="icon-route" viewBox="0 0 24 24"><circle cx="5" cy="6" r="2"/><circle cx="19" cy="18" r="2"/><path d="M7 6h8a4 4 0 0 1 0 8H9a4 4 0 0 0 0 8h2M19 6v4"/></symbol>
+      <symbol id="icon-status" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+      <symbol id="icon-log" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/></symbol>
+      <symbol id="icon-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+      <symbol id="icon-close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18L18 6"/></symbol>
+      <symbol id="icon-up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></symbol>
+      <symbol id="icon-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+      <symbol id="icon-left" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
+      <symbol id="icon-right" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+      <symbol id="icon-yaw-left" viewBox="0 0 24 24"><path d="M5 10a7 7 0 1 1 2 8M5 4v6h6"/></symbol>
+      <symbol id="icon-yaw-right" viewBox="0 0 24 24"><path d="M19 10a7 7 0 1 0-2 8M19 4v6h-6"/></symbol>
+    </svg>
+    <button id="menuBackdrop" class="menu-backdrop" aria-label="关闭功能菜单" hidden tabindex="-1"></button>
+    <aside class="sidebar" id="sidebar" aria-label="功能导航">
+      <div class="sidebar-brand"><span class="brand-mark">U<span>·</span></span><div><strong>UAL</strong><small>FLIGHT LAB</small></div><button id="menuClose" class="icon-button" aria-label="关闭功能菜单"><svg class="icon"><use href="#icon-close"/></svg></button></div>
+      <span class="nav-caption">工作空间</span>
+      <nav aria-label="功能选择">
+        <button data-view="flight" aria-controls="view-flight" aria-current="page" title="飞行控制"><svg class="icon"><use href="#icon-flight"/></svg><span>飞行控制</span></button>
+        <button data-view="waypoint" aria-controls="view-waypoint" title="目标位置"><svg class="icon"><use href="#icon-route"/></svg><span>目标位置</span></button>
+        <button data-view="telemetry" aria-controls="view-telemetry" title="飞行状态"><svg class="icon"><use href="#icon-status"/></svg><span>飞行状态</span></button>
+        <button data-view="activity" aria-controls="view-activity" title="指令记录"><svg class="icon"><use href="#icon-log"/></svg><span>指令记录</span></button>
+      </nav>
+      <div class="sidebar-footer"><span class="sim-icon">S</span><div><strong>仿真工作空间</strong><small>PX4 · x500</small></div></div>
+    </aside>
+    <main id="main">
+      <header class="app-header">
+        <div class="page-heading"><button id="menuToggle" class="icon-button" aria-label="打开功能菜单" aria-controls="sidebar" aria-expanded="false"><svg class="icon"><use href="#icon-menu"/></svg></button><div><div class="eyebrow">UAL / FLIGHT LAB</div><h1 id="pageTitle">飞行控制</h1></div><span class="badge">仿真</span></div>
+        <div class="connection"><span id="connectionDot" class="dot"></span><div><strong id="connection">连接中</strong><small id="connectionDetail">正在连接本机控制服务</small></div></div>
+      </header>
+      <div class="flight-status-bar">
+        <div class="operation-status"><span id="armed" class="pill">状态未知</span><span id="operation" role="status">等待飞控就绪</span></div>
+        <div class="quick-actions"><button id="claim" class="secondary" hidden>取得控制权</button><button id="hold" class="secondary" disabled>悬停</button><button id="land" class="land" disabled>降落</button></div>
+      </div>
+      <div id="emergencyNotice" class="emergency-notice" role="status" hidden><div><strong>机载应急已接管</strong><p id="emergencyReason"></p><p>返原点后保持悬停，重新连接不会自动恢复移动控制。</p></div><button id="resume" class="secondary" hidden disabled>确认接管普通控制</button></div>
+
+      <section id="view-flight" class="page-view" aria-labelledby="pageTitle">
+        <div class="console-heading"><div><h2>手动飞行</h2><p>按住移动，松开悬停。方向相对机头。</p></div><span class="orientation-hint">横屏操作更舒展</span></div>
+        <div class="flight-console panel">
+          <div class="control-wing left-wing" aria-label="水平移动">
+            <div class="wing-heading"><h3>水平移动</h3><span>相对机头</span></div>
+            <div class="dpad">
+              <button class="pad-button pad-up" data-key="w" aria-label="向前移动" disabled><svg class="icon"><use href="#icon-up"/></svg><small>前</small></button>
+              <button class="pad-button pad-left" data-key="a" aria-label="向左移动" disabled><svg class="icon"><use href="#icon-left"/></svg><small>左</small></button>
+              <span class="dpad-center" aria-hidden="true"><svg class="icon"><use href="#icon-flight"/></svg></span>
+              <button class="pad-button pad-right" data-key="d" aria-label="向右移动" disabled><svg class="icon"><use href="#icon-right"/></svg><small>右</small></button>
+              <button class="pad-button pad-down" data-key="s" aria-label="向后移动" disabled><svg class="icon"><use href="#icon-down"/></svg><small>后</small></button>
+            </div>
+            <span class="keyboard-hint">W / A / S / D</span>
+          </div>
+          <div class="flight-view">
+            <div class="map-heading"><span><span class="dot teal"></span>实时位置</span><span class="map-label">北向上</span></div>
+            <div class="map-wrap"><canvas id="map" aria-label="以起飞点为原点的实时平面位置图"></canvas><div class="map-chip" id="mapState">等待位置数据</div><div class="map-legend"><i></i>飞行轨迹 <b>＋</b>目标点</div><div class="map-scale">2 m</div></div>
+            <div class="mini-telemetry"><div><span>高度</span><strong id="height">—</strong><small>m</small></div><div><span>速度</span><strong id="speed">—</strong><small>m/s</small></div></div>
+          </div>
+          <div class="control-wing right-wing" aria-label="高度与转向">
+            <div class="wing-heading"><h3>高度 / 转向</h3><span>升降与航向</span></div>
+            <div class="dpad">
+              <button class="pad-button pad-up" data-key="r" aria-label="上升" disabled><svg class="icon"><use href="#icon-up"/></svg><small>升</small></button>
+              <button class="pad-button pad-left" data-key="q" aria-label="左转" disabled><svg class="icon"><use href="#icon-yaw-left"/></svg><small>左转</small></button>
+              <span class="dpad-center" aria-hidden="true"><span class="altitude-symbol">H</span></span>
+              <button class="pad-button pad-right" data-key="e" aria-label="右转" disabled><svg class="icon"><use href="#icon-yaw-right"/></svg><small>右转</small></button>
+              <button class="pad-button pad-down" data-key="f" aria-label="下降" disabled><svg class="icon"><use href="#icon-down"/></svg><small>降</small></button>
+            </div>
+            <span class="keyboard-hint">R / F · Q / E</span>
+          </div>
+          <div class="energy-strip" aria-label="油门与电池遥测">
+            <div title="PX4 归一化推力指令，不是电机转速"><span>油门指令</span><strong id="throttle" data-power-field="throttle_percent">—</strong><small>%</small></div>
+            <div id="batteryReading"><span>剩余电量</span><strong id="batteryRemaining" data-power-field="remaining_percent">—</strong><small>%</small></div>
+            <div title="PX4 电池累计放电量，不是单次航程统计；未提供时显示横线"><span>已用电量</span><strong id="batteryUsed" data-power-field="discharged_mah">—</strong><small>mAh</small></div>
+          </div>
+        </div>
+        <div class="flight-toolbar panel"><div class="takeoff-setting"><label for="takeoffHeight">起飞高度</label><div class="input-unit"><input id="takeoffHeight" type="number" value="2" min="0.5" max="10" step="0.5"/><span>m</span></div><button id="takeoff" class="primary" disabled>起飞并悬停</button></div><div class="speed-setting"><label for="speedInput">移动速度</label><input id="speedInput" type="range" min="0.2" max="2" step="0.1" value="1"/><output id="speedValue">1.0 m/s</output></div></div>
+        <div class="console-footnote"><span>手机断开不返航，电脑继续执行已接收任务。</span><span class="keyboard-hint">空格键悬停</span></div>
+      </section>
+
+      <section id="view-waypoint" class="page-view" aria-labelledby="pageTitle" hidden>
+        <div class="section-intro"><h2>设置目标坐标</h2><p>输入相对本次起飞点的坐标，飞机将飞到目标位置并悬停。</p></div>
+        <div class="destination panel"><div class="panel-heading"><h3>目标坐标</h3><span class="map-label">起飞点为原点</span></div><form id="gotoForm"><label>北向 N <span>m</span><input name="north" type="number" min="-20" max="20" step="0.1" value="2" required/><small>正值向北，负值向南</small></label><label>东向 E <span>m</span><input name="east" type="number" min="-20" max="20" step="0.1" value="0" required/><small>正值向东，负值向西</small></label><label>相对高度 <span>m</span><input name="height" type="number" min="0.5" max="10" step="0.5" value="2" required/><small>相对起飞点的高度</small></label><div class="form-actions"><span class="hint">水平半径 20 m · 高度 0.5–10 m</span><button id="goto" class="primary" disabled>前往目标</button></div></form></div>
+        <div class="page-note"><svg class="icon"><use href="#icon-route"/></svg><p>下发后可回到飞行控制查看地图。切换页面不会取消已接收的目标点任务。</p></div>
+      </section>
+
+      <section id="view-telemetry" class="page-view" aria-labelledby="pageTitle" hidden>
+        <div class="section-intro"><h2>飞行状态一览</h2><p>查看实时遥测、飞行模式与连接信息。</p></div>
+        <div class="telemetry-grid"><div class="metric panel"><span>相对高度</span><strong id="heightDetail">—</strong><small>m</small></div><div class="metric panel"><span>飞行速度</span><strong id="speedDetail">—</strong><small>m/s</small></div><div class="metric panel"><span>机头朝向</span><strong id="heading">—</strong><small>°</small></div><div class="metric panel"><span>当前位置 N / E</span><strong class="coordinate" id="position">— / —</strong><small>m</small></div><div class="metric panel"><span>飞行模式</span><strong id="mode">—</strong></div><div class="metric panel"><span>控制指令流</span><strong id="stream">指令流待机</strong></div></div>
+        <div class="power-details panel">
+          <div class="panel-heading"><h3>动力与电池</h3><span id="batteryState" class="map-label">等待电池遥测</span></div>
+          <dl>
+            <div><dt>油门指令</dt><dd><strong data-power-field="throttle_percent">—</strong><small>%</small></dd></div>
+            <div><dt>剩余电量</dt><dd><strong data-power-field="remaining_percent">—</strong><small>%</small></dd></div>
+            <div><dt>已用电量</dt><dd><strong data-power-field="discharged_mah">—</strong><small>mAh</small></dd></div>
+            <div><dt>电池电压</dt><dd><strong id="batteryVoltage" data-power-field="voltage_v">—</strong><small>V</small></dd></div>
+            <div><dt>实时电流</dt><dd><strong id="batteryCurrent" data-power-field="current_a">—</strong><small>A</small></dd></div>
+            <div><dt>实时功率</dt><dd><strong id="batteryPower" data-power-field="power_w">—</strong><small>W</small></dd></div>
+          </dl>
+          <p id="powerNote" class="hint">等待动力与电池遥测。</p>
+          <p class="hint">油门为飞控推力指令。已用电量为电池累计值，含起飞前用电。</p>
+        </div>
+        <div class="connection-panel panel"><div class="panel-heading"><h3>连接信息</h3><span class="map-label">本机控制服务</span></div><pre id="topics">等待连接</pre></div>
+      </section>
+
+      <section id="view-activity" class="page-view" aria-labelledby="pageTitle" hidden>
+        <div class="section-intro"><h2>最近事件</h2><p>最近的飞行事件、指令结果与飞控回执。</p></div><div class="events panel"><ol id="logs"><li class="empty-log">连接后将在这里显示飞行事件与 PX4 回执</li></ol></div>
+      </section>
+      <div id="toast" role="alert" hidden></div>
+      <footer>PX4 SITL <b>·</b> Gazebo Harmonic <b>·</b> x500</footer>
+    </main>
+  </body>
+</html>

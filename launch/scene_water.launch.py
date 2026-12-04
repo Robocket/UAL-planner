@@ -40,6 +40,7 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument('selection_mode', default_value='detection'),
         DeclareLaunchArgument('geometry_config', default_value=sensor_config),
+        DeclareLaunchArgument('world_config', default_value=os.path.join(share, 'config', 'scene_water_world.yaml')),
         DeclareLaunchArgument('start_segmentation', default_value='false'),
         DeclareLaunchArgument('start_detection', default_value='true'),
         DeclareLaunchArgument('start_path_planner', default_value='true'),
@@ -85,6 +86,7 @@ def generate_launch_description():
             launch_arguments={
                 'sensor_config': sensor_config,
                 'geometry_config': LaunchConfiguration('geometry_config'),
+                'world_config': LaunchConfiguration('world_config'),
                 'common_config': LaunchConfiguration('common_config'),
                 'voxel_config': LaunchConfiguration('voxel_config'),
                 'detector_config': LaunchConfiguration('detector_config'),

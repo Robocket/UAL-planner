@@ -74,8 +74,8 @@ mask_voxels:
     max_cluster_points: 200000
     min_box_size: 0.1
 
-# EGO-Planner core on a LiDAR snapshot; retained A* is an explicit comparison.
-# No odometry, world-frame map, flight FSM or controller is fabricated.
+# EGO-Planner core on an acquisition snapshot; retained A* is a comparison.
+# world_config overrides the frame, obstacle topic and timestamped start pose.
 ship_path_planner:
   ros__parameters:
     planner_backend: ego
@@ -92,9 +92,8 @@ ship_path_planner:
     status_topic: /ship/path_status
     lidar_frame: avia_frame
 
-    # Start is the LiDAR origin in the sensor frame unless a device profile
-    # provides another local start.  No odometry or world-frame conversion is
-    # fabricated by this node.
+    # Sensor-relative offset. In world mode the acquisition LiDAR pose rotates
+    # and translates it; in the explicit legacy mode it is a fixed local start.
     start_point: [0.0, 0.0, 0.0]
     target_offset: [0.0, 0.0, 0.0]
 

@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Plan and visualize a local 3D path from the LiDAR origin to a bbox target.
+"""Plan from the acquisition pose to a bbox target in one common fixed frame.
 
-The target is the 3D bounding-box center of the points selected inside the
-camera bbox.  All outputs stay in the selected point cloud's LiDAR frame; this
-is a local planning demonstration, not a closed-loop flight controller.
+The sensor-frame diagnostic remains available with an empty planning_frame.
+This is a planning demonstration, not a closed-loop flight controller.
 """
 
 import time
@@ -25,6 +24,7 @@ from .core import filter_points
 from .ego import plan_ego, require_native
 from .planning import plan_path, planning_grid, point_bounds
 from .transport import CloudCache, read_xyz, stamp_ns
+from .world import rotation
 
 
 class PathPlannerNode(Node):
@@ -44,6 +44,8 @@ class PathPlannerNode(Node):
             'marker_topic': '/ship/path_markers',
             'status_topic': '/ship/path_status',
             'lidar_frame': 'avia_frame',
+            'planning_frame': '',
+            'start_pose_topic': '',
             'start_point': [0.0, 0.0, 0.0],
             'target_offset': [0.0, 0.0, 0.0],
             'resolution': 1.0,
@@ -74,6 +76,8 @@ class PathPlannerNode(Node):
             self.declare_parameter(name, value)
         p = {name: self.get_parameter(name).value for name in defaults}
         self.cfg = p
+        if p['planning_frame'] and not p['start_pose_topic']:
+            raise ValueError('world planning requires a timestamped start_pose_topic')
 
         if p['planner_backend'] not in ('ego', 'astar'):
             raise ValueError('planner_backend must be ego or astar')
@@ -103,6 +107,7 @@ class PathPlannerNode(Node):
         if not np.isfinite(float(p['timestamp_reset_threshold_sec'])) or float(p['timestamp_reset_threshold_sec']) <= 0:
             raise ValueError('timestamp_reset_threshold_sec must be finite and positive')
         self.start_point = np.asarray(p['start_point'], dtype=float)
+        self.start_offset = self.start_point.copy()
         self.target_offset = np.asarray(p['target_offset'], dtype=float)
         if self.start_point.shape != (3,) or not np.isfinite(self.start_point).all():
             raise ValueError('start_point must contain three finite values')
@@ -117,6 +122,8 @@ class PathPlannerNode(Node):
 
         self.cache = CloudCache(int(p['obstacle_cache_size']),
                                 float(p['timestamp_reset_threshold_sec']))
+        self.pose_cache = CloudCache(int(p['obstacle_cache_size']),
+                                     float(p['timestamp_reset_threshold_sec']))
         self.last_target = None
         self.bbox_target = None
         self.last_status = 'waiting_for_target'
@@ -128,6 +135,8 @@ class PathPlannerNode(Node):
         self.target_pub = self.create_publisher(PointStamped, p['target_topic'], 1)
         self.marker_pub = self.create_publisher(MarkerArray, p['marker_topic'], 1)
         self.status_pub = self.create_publisher(String, p['status_topic'], 1)
+        if p['start_pose_topic']:
+            self.pose_sub = self.create_subscription(PoseStamped, p['start_pose_topic'], self._pose_callback, 20)
         self.target_sub = self.create_subscription(
             PointCloud2, p['target_cloud_topic'], self._target_callback,
             QoSProfile(depth=1, reliability=(
@@ -163,11 +172,30 @@ class PathPlannerNode(Node):
 
     def _obstacle_callback(self, message):
         try:
-            self.cache.append(message)
+            if self.cache.append(message):
+                self.last_target = None
+                self.bbox_target = None
+                self._publish_failure(message.header, 'playback_time_reset', None, None)
             if self.last_target is not None and self.last_status == 'no_obstacle_cloud':
                 self._plan_target(self.last_target)
         except (ValueError, TypeError, OverflowError) as error:
             self._warn(f'Obstacle cloud rejected: {error}')
+
+    def _pose_callback(self, message):
+        try:
+            self.pose_cache.append(message)
+            if self.last_target is not None and self.last_status == 'no_start_pose':
+                self._plan_target(self.last_target)
+        except (ValueError, TypeError, OverflowError) as error:
+            self._warn(f'Start pose rejected: {error}')
+
+    def _points(self, message):
+        points = read_xyz(message)
+        if self.cfg['planning_frame']:
+            # Input was already cropped in the acquisition sensor frame by
+            # the world adapter. A sensor ROI is not a fixed world AABB.
+            return points[np.isfinite(points).all(axis=1)]
+        return filter_points(points, self.cfg['roi_min'], self.cfg['roi_max'])
 
     def _target_callback(self, message):
         self.last_target = message
@@ -192,8 +220,8 @@ class PathPlannerNode(Node):
                 and self.bbox_target.header.frame_id != frame):
             return None
         try:
-            if abs(stamp_ns(self.bbox_target) - stamp_ns(message)) > (
-                    float(self.cfg['sync_slop']) * 1e9):
+            slop = 0.0 if self.cfg['planning_frame'] else float(self.cfg['sync_slop'])
+            if abs(stamp_ns(self.bbox_target) - stamp_ns(message)) > slop * 1e9:
                 return None
         except (ValueError, TypeError, OverflowError):
             return None
@@ -204,14 +232,28 @@ class PathPlannerNode(Node):
         target = None
         bounds = None
         try:
-            target_points = filter_points(
-                read_xyz(message), self.cfg['roi_min'], self.cfg['roi_max'])
+            target_points = self._points(message)
             if len(target_points) == 0:
                 self._publish_failure(message.header, 'empty_target_cloud', None, None)
                 return
             frame = message.header.frame_id
-            if self.cfg['lidar_frame'] and frame != self.cfg['lidar_frame']:
-                raise ValueError('target cloud frame must match lidar_frame')
+            expected_frame = self.cfg['planning_frame'] or self.cfg['lidar_frame']
+            if expected_frame and frame != expected_frame:
+                raise ValueError('target cloud frame must match the configured planning frame')
+            if self.cfg['start_pose_topic']:
+                # The world adapter publishes the exact cloud acquisition pose.
+                # Never start a historical snapshot at the current aircraft pose.
+                pose = self.pose_cache.nearest(stamp_ns(message), 0.0)
+                if pose is None:
+                    self._publish_failure(message.header, 'no_start_pose', None, None)
+                    return
+                if pose.header.frame_id != frame:
+                    raise ValueError('start pose and target frames differ')
+                position, q = pose.pose.position, pose.pose.orientation
+                self.start_point = (np.array([position.x, position.y, position.z])
+                                    + rotation([q.x, q.y, q.z, q.w]) @ self.start_offset)
+                if not np.isfinite(self.start_point).all():
+                    raise ValueError('start pose position is not finite')
             lower, upper, center = point_bounds(target_points)
             bbox_target = self._matching_bbox_target(message)
             target = (bbox_target if bbox_target is not None else center) + self.target_offset
@@ -219,7 +261,7 @@ class PathPlannerNode(Node):
             obstacles = np.empty((0, 3), dtype=float)
             if str(self.cfg['obstacle_topic']).strip():
                 obstacle_message = self.cache.nearest(
-                    stamp_ns(message), float(self.cfg['sync_slop']))
+                    stamp_ns(message), 0.0 if self.cfg['planning_frame'] else float(self.cfg['sync_slop']))
                 if obstacle_message is None:
                     self._publish_failure(
                         message.header, 'no_obstacle_cloud', target, (lower, upper))
@@ -227,8 +269,7 @@ class PathPlannerNode(Node):
                 if (obstacle_message.header.frame_id and frame
                         and obstacle_message.header.frame_id != frame):
                     raise ValueError('obstacle and target cloud frames differ')
-                obstacles = filter_points(
-                    read_xyz(obstacle_message), self.cfg['roi_min'], self.cfg['roi_max'])
+                obstacles = self._points(obstacle_message)
                 margin = float(self.cfg['target_exclusion_margin'])
                 keep = ~np.all(
                     (obstacles >= lower - margin) & (obstacles <= upper + margin),

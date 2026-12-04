@@ -1,4 +1,4 @@
-"""ROS 2 adapter: camera masks/detections -> original-frame LiDAR voxels."""
+"""Camera selection in sensor coordinates, voxelization in a fixed world frame."""
 
 from collections import deque
 import time
@@ -26,6 +26,8 @@ from .core import (
 from .detection import DetectionBox, select_detection_groups
 from .selection import select_mask_groups
 from .transport import CloudCache, read_id_map, read_xyz, stamp_ns
+from .world import PoseUnavailable
+from .world_ros import WorldGeometry
 
 
 class MaskVoxelsNode(Node):
@@ -183,6 +185,7 @@ class MaskVoxelsNode(Node):
             self.bbox_pub = self.create_publisher(MarkerArray, p['bbox_topic'], 1)
             self.bbox_target_pub = self.create_publisher(
                 PointStamped, p['bbox_target_topic'], 1)
+        self.world = WorldGeometry(self)
         self.cloud_sub = self.create_subscription(
             PointCloud2, p['pointcloud_topic'], self._cloud_callback,
             QoSProfile(depth=5, reliability=(
@@ -226,25 +229,26 @@ class MaskVoxelsNode(Node):
 
     def _cloud_callback(self, message):
         try:
-            if self.cfg['selection_mode'] == 'cluster':
-                points = filter_points(read_xyz(message), self.cfg['roi_min'], self.cfg['roi_max'])
-                selected = select_bbox_points(
-                    points, **{name: self.cfg[name] for name in (
-                        'projection_plane', 'voxel_size', 'cluster_tolerance',
-                        'min_cluster_points', 'max_cluster_points', 'min_box_size',
-                    )},
-                )
-                self._publish(message.header, {1: selected} if len(selected) else {})
-                return
             if self.cache.append(message):
-                self.pending.clear()
-                self.last_processed_ns = None
-                self._publish(message.header, {})
-                self._warn('Cloud time jumped backwards; cleared cloud/perception caches (bag loop).')
+                self._reset_geometry(message.header)
+                self.cache.append(message)
+                self._warn('Cloud time jumped backwards; cleared geometry/perception caches (bag loop).')
+            if self.cfg['selection_mode'] == 'cluster':
+                self.pending.append(('cluster', message))
             self._process_pending()
         except (ValueError, TypeError, OverflowError) as error:
             self._warn(f'Point cloud rejected: {error}')
-            self._publish(message.header, {})
+            self._publish(self.world.header(message.header), {})
+
+    def _reset_geometry(self, header):
+        self.cache.messages.clear()
+        self.pending.clear()
+        self.last_processed_ns = None
+        self.world.clear_context(header)
+        if self.bbox_tracker is not None:
+            self.bbox_tracker.clear()
+            self._publish_bboxes(self.world.header(header), [])
+        self._publish(self.world.header(header), {})
 
     def _queue_perception(self, kind, message):
         try:
@@ -286,17 +290,35 @@ class MaskVoxelsNode(Node):
                     self.pending.append((kind, perception))
                 continue
             try:
+                transform = self.world.at(cloud)
+                header = self.world.header(cloud.header)
                 if kind == 'mask':
-                    groups = self._select_mask_points(cloud, perception)
+                    groups = self.world.groups(self._select_mask_points(cloud, perception), transform)
+                elif kind == 'cluster':
+                    points = filter_points(read_xyz(cloud), self.cfg['roi_min'], self.cfg['roi_max'])
+                    selected = select_bbox_points(
+                        points, **{name: self.cfg[name] for name in (
+                            'projection_plane', 'voxel_size', 'cluster_tolerance',
+                            'min_cluster_points', 'max_cluster_points', 'min_box_size',
+                        )})
+                    groups = self.world.groups({1: selected} if len(selected) else {}, transform)
                 else:
-                    groups, observations = self._select_detection_points(cloud, perception)
-                    self._publish_bboxes(cloud.header, observations)
-                self._publish(cloud.header, groups)
+                    groups, observations = self._select_detection_points(cloud, perception, transform)
+                    self._publish_bboxes(header, observations)
+                self.world.publish_context(cloud, transform)
+                self._publish(header, groups)
+            except PoseUnavailable as error:
+                self._warn(f'World geometry waiting: {error}')
+                # Retry when matching odometry arrives; never substitute identity
+                # or the newest pose for an old acquisition.
+                self.pending.append((kind, perception))
+                self._publish(self.world.header(cloud.header), {})
+                continue
             except (ValueError, TypeError, OverflowError) as error:
                 self._warn(f'{kind.capitalize()}/cloud pair rejected: {error}')
                 if kind == 'detection' and self.bbox_tracker is not None:
-                    self._publish_bboxes(cloud.header, [])
-                self._publish(cloud.header, {})
+                    self._publish_bboxes(self.world.header(cloud.header), [])
+                self._publish(self.world.header(cloud.header), {})
             self.last_processed_ns = target
 
     def _camera_parameters(self, message, width, height, extra_frames=()):
@@ -383,7 +405,7 @@ class MaskVoxelsNode(Node):
             ))
         return detections
 
-    def _select_detection_points(self, cloud, message):
+    def _select_detection_points(self, cloud, message, world_transform=None):
         p = self.cfg
         if not p['lidar_frame'] or cloud.header.frame_id != p['lidar_frame']:
             raise ValueError('PointCloud2 frame must match the source frame of lidar_to_camera')
@@ -410,6 +432,9 @@ class MaskVoxelsNode(Node):
             p['instance_selection'], p['target_instance_id'],
             p['target_class_name'], p['detection_boundary_epsilon'],
         )
+        # Fit and persist bboxes only AFTER motion compensation. Their centers
+        # must not be matched across different moving LiDAR frames.
+        groups = self.world.groups(groups, world_transform)
         observations = []
         if self.bbox_tracker is not None:
             by_id = {int(item.track_id): item for item in detections}

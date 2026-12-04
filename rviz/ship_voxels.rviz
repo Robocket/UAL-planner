@@ -10,14 +10,14 @@ Visualization Manager:
       Name: Grid 1m
       Enabled: true
       Cell Size: 1
-      Plane: YZ
+      Plane: XY
       Plane Cell Count: 60
       Alpha: 0.35
       Color: 120; 120; 120
       Reference Frame: <Fixed Frame>
       Value: true
     - Class: rviz_default_plugins/PointCloud2
-      Name: Raw LiDAR
+      Name: World LiDAR (matched acquisition)
       Enabled: true
       Color Transformer: FlatColor
       Color: 170; 170; 170
@@ -28,7 +28,7 @@ Visualization Manager:
       Alpha: 0.3
       Decay Time: 0
       Topic:
-        Value: /livox/lidar/points
+        Value: /ship/world_cloud
         Depth: 2
         Reliability Policy: Best Effort
         Durability Policy: Volatile
@@ -130,7 +130,7 @@ Visualization Manager:
       Value: false
   Enabled: true
   Global Options:
-    Fixed Frame: avia_frame
+    Fixed Frame: takeoff
     Background Color: 35; 35; 35
     Frame Rate: 30
   Tools:
@@ -146,7 +146,7 @@ Visualization Manager:
       Pitch: 0.3
       Yaw: 3.14
       Focal Point:
-        X: 30
+        X: 0
         Y: 0
         Z: 0
       Target Frame: <Fixed Frame>

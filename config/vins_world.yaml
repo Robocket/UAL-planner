@@ -1,0 +1,32 @@
+# Template for metric VINS odometry. Fill the actual topic/frames and calibrated
+# LiDAR -> VINS pose body (usually IMU) transform, then confirm coordinates.
+# No GPS/geodetic conversion is involved in this profile.
+mask_voxels:
+  ros__parameters:
+    output_frame: takeoff
+    odometry_topic: /vins_estimator/odometry
+    odometry_frame: world
+    # The existing VINS-Fusion source labels child_frame_id as "world" even
+    # though pose represents the IMU/body. Match the actual publisher metadata.
+    odometry_child_frame: world
+    odometry_position_mode: cartesian
+    odometry_convention: enu
+    world_origin_mode: first_pose
+    world_coordinates_confirmed: false
+    lidar_to_body: [1.0, 0.0, 0.0, 0.0,
+                    0.0, 1.0, 0.0, 0.0,
+                    0.0, 0.0, 1.0, 0.0,
+                    0.0, 0.0, 0.0, 1.0]
+    bbox_projection_plane: xy
+    odometry_cache_size: 8192
+    pose_max_gap: 0.2
+    pose_tolerance: 0.03
+    world_cloud_topic: /ship/world_cloud
+    planning_pose_topic: /ship/planning_pose
+
+ship_path_planner:
+  ros__parameters:
+    planning_frame: takeoff
+    obstacle_topic: /ship/world_cloud
+    start_pose_topic: /ship/planning_pose
+    start_point: [0.0, 0.0, 0.0]

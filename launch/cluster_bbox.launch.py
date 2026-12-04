@@ -27,6 +27,7 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument('planner_backend', default_value='ego', choices=['ego', 'astar']),
         DeclareLaunchArgument('start_rviz', default_value='true'),
+        DeclareLaunchArgument('world_config', default_value=os.path.join(share, 'config', 'scene_water_world.yaml')),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(
                 os.path.join(share, 'launch', 'mask_voxels.launch.py')
@@ -37,6 +38,7 @@ def generate_launch_description():
                 'rviz_config': LaunchConfiguration('rviz_config'),
                 'start_rviz': LaunchConfiguration('start_rviz'),
                 'planner_backend': LaunchConfiguration('planner_backend'),
+                'world_config': LaunchConfiguration('world_config'),
                 'selection_mode': 'cluster',
                 'start_segmentation': 'false',
                 'start_detection': 'false',

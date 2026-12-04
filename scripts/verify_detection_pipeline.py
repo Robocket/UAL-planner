@@ -19,8 +19,8 @@ import time
 import rclpy
 from rclpy.duration import Duration
 from rclpy.serialization import deserialize_message
-from geometry_msgs.msg import PointStamped
-from nav_msgs.msg import Path as RosPath
+from geometry_msgs.msg import PointStamped, PoseStamped
+from nav_msgs.msg import Odometry, Path as RosPath
 from sensor_msgs.msg import Image, PointCloud2
 from std_msgs.msg import String
 from trajectory_msgs.msg import MultiDOFJointTrajectory
@@ -65,7 +65,12 @@ def main():
             'ORDER BY timestamp',
             (topics['/livox/lidar/points'], image_time-2*10**9, image_time+2*10**9),
         ).fetchall()
+        odometry_rows = connection.execute(
+            'SELECT data FROM messages WHERE topic_id=? AND timestamp BETWEEN ? AND ? ORDER BY timestamp',
+            (topics['/fsdk/aircraft_state'], image_time-2*10**9, image_time+2*10**9),
+        ).fetchall()
     clouds = [deserialize_message(data, PointCloud2) for _, data in candidates]
+    odometry = [deserialize_message(data, Odometry) for (data,) in odometry_rows]
 
     def stamp(message):
         return message.header.stamp.sec*10**9+message.header.stamp.nanosec
@@ -83,6 +88,7 @@ def main():
     paths, path_markers, targets, statuses = [], [], [], []
     bboxes, bbox_targets = [], []
     trajectories = []
+    world_clouds, planning_poses = [], []
     subscriptions = [
         probe.create_subscription(DetectionResult, '/ship/detections', detections.append, 10),
         probe.create_subscription(PointCloud2, '/ship/points', selected.append, 10),
@@ -96,9 +102,12 @@ def main():
         probe.create_subscription(PointStamped, '/ship/bbox_target', bbox_targets.append, 10),
         probe.create_subscription(
             MultiDOFJointTrajectory, '/ship/trajectory', trajectories.append, 10),
+        probe.create_subscription(PointCloud2, '/ship/world_cloud', world_clouds.append, 10),
+        probe.create_subscription(PoseStamped, '/ship/planning_pose', planning_poses.append, 10),
     ]
     image_pub = probe.create_publisher(Image, '/left_camera/image', 1)
     cloud_pub = probe.create_publisher(PointCloud2, '/livox/lidar/points', 1)
+    odometry_pub = probe.create_publisher(Odometry, '/fsdk/aircraft_state', 200)
     process = None
     with log_path.open('x') as logfile:
         try:
@@ -136,7 +145,7 @@ def main():
                     )
                     planner_obstacle_ready = any(
                         info.node_name == 'ship_path_planner'
-                        for info in probe.get_subscriptions_info_by_topic('/livox/lidar/points')
+                        for info in probe.get_subscriptions_info_by_topic('/ship/world_cloud')
                     )
                     planner_bbox_ready = any(
                         info.node_name == 'ship_path_planner'
@@ -154,7 +163,7 @@ def main():
                             for info in probe.get_subscriptions_info_by_topic('/ship/bboxes')
                         )
                     )
-                    obstacle_matched = cloud_pub.get_subscription_count() >= 2
+                    obstacle_matched = bool(odometry_pub.get_subscription_count())
                     if (detection_ready and annotated_ready and cloud_ready
                             and planner_target_ready and planner_obstacle_ready
                             and planner_bbox_ready and rviz_path_ready
@@ -163,6 +172,8 @@ def main():
                             ready_at = time.monotonic()
                         elif time.monotonic()-ready_at >= 0.5:
                             sent_at = time.monotonic()
+                            for pose in odometry:
+                                odometry_pub.publish(pose)
                             cloud_pub.publish(cloud)
                             if not cloud_pub.wait_for_all_acked(Duration(seconds=5)):
                                 raise RuntimeError('Input cloud was not acknowledged')
@@ -200,6 +211,17 @@ def main():
                 )
             detection = detections[-1]
             trajectory = trajectories[-1]
+            if not world_clouds or not planning_poses:
+                raise AssertionError('Missing world obstacle cloud or acquisition pose')
+            if any(item.header.frame_id != 'takeoff' for item in
+                   (selected[-1], world_clouds[-1], planning_poses[-1], paths[-1], bbox_targets[-1])):
+                raise AssertionError('World outputs do not share the takeoff frame')
+            if any(stamp(item) != stamp(cloud) for item in
+                   (selected[-1], world_clouds[-1], planning_poses[-1], paths[-1])):
+                raise AssertionError('World outputs do not share the cloud acquisition time')
+            p0, expected = paths[-1].poses[0].pose.position, planning_poses[-1].pose.position
+            if math.dist((p0.x, p0.y, p0.z), (expected.x, expected.y, expected.z)) > 1e-6:
+                raise AssertionError('World path does not start at the acquisition pose')
             if args.planner_backend == 'ego':
                 if not trajectory.points or trajectory.header != paths[-1].header:
                     raise AssertionError('EGO trajectory missing or header differs from Path')
@@ -235,6 +257,9 @@ def main():
                 'selected_points': selected[-1].width*selected[-1].height,
                 'selected_stamp_matches_cloud': stamp(selected[-1]) == stamp(cloud),
                 'selected_frame': selected[-1].header.frame_id,
+                'world_obstacle_points': world_clouds[-1].width,
+                'odometry_samples': len(odometry),
+                'world_path_start_matches_acquisition_pose': True,
                 'markers': {marker.ns: len(marker.points)
                             for marker in markers[-1].markers if marker.ns},
                 'annotated_size': [annotated[-1].width, annotated[-1].height],

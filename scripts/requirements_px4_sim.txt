@@ -1,0 +1,13 @@
+# Python build dependencies for PX4 v1.16 and the local web service.
+# ROS Python modules, numpy, empy 3, jinja2, yaml, packaging and jsonschema use Ubuntu/ROS packages.
+aiohttp==3.11.18
+ninja==1.11.1.4
+kconfiglib==14.1.0
+pyros-genmsg==0.5.8
+toml==0.10.2
+pyserial==3.5
+pymavlink==2.4.49
+cerberus==1.3.7
+pkgconfig==1.5.5
+pyulog==1.2.2
+nunavut==2.3.1

@@ -1,6 +1,6 @@
 """Project LiDAR points into image pixels and classify occupied 3D cells.
 
-The input and selected points remain in the LiDAR frame.  Camera transforms are
+Camera selection runs in the LiDAR frame. Camera transforms are
 used only to look up original-image pixels.  Instance masks use exact pixel
 labels; camera detections use the reported image polygon/box.
 """

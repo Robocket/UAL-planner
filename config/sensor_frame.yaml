@@ -1,0 +1,9 @@
+# Explicit legacy sensor-frame diagnostic, without odometry or compensation.
+mask_voxels:
+  ros__parameters:
+    output_frame: ""
+ship_path_planner:
+  ros__parameters:
+    planning_frame: ""
+    start_pose_topic: ""
+    obstacle_topic: /livox/lidar/points

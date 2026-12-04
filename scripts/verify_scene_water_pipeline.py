@@ -88,6 +88,9 @@ def main():
                 'start_image_adapter:=false', 'start_livox_adapter:=false',
                 'selection_mode:=mask', 'start_segmentation:=true',
                 'start_detection:=false',
+                # This historical single-frame mask check intentionally has no odometry.
+                f'world_config:={root / "config/sensor_frame.yaml"}',
+                f'rviz_config:={root / "rviz/ship_voxels_sensor.rviz"}',
                 f'geometry_config:={args.geometry_config.resolve()}',
                 f'common_config:={common_path.resolve()}',
                 f'start_rviz:={str(args.start_rviz).lower()}',

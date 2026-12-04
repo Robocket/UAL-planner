@@ -39,6 +39,10 @@ def generate_launch_description():
             description='YOLO OBB/detection model and topic parameters',
         ),
         DeclareLaunchArgument(
+            'world_config', default_value=os.path.join(share, 'config', 'scene_water_world.yaml'),
+            description='Fixed-frame odometry profile; use vins_world.yaml for metric VINS',
+        ),
+        DeclareLaunchArgument(
             'rviz_config',
             default_value=os.path.join(share, 'rviz', 'ship_voxels.rviz'),
         ),
@@ -94,6 +98,7 @@ def generate_launch_description():
                 voxel_config,
                 sensor_config,
                 LaunchConfiguration('geometry_config'),
+                LaunchConfiguration('world_config'),
                 {'selection_mode': LaunchConfiguration('selection_mode')},
             ],
         ),
@@ -102,7 +107,7 @@ def generate_launch_description():
             executable='path_planner_node',
             name='ship_path_planner',
             output='screen',
-            parameters=[voxel_config, sensor_config,
+            parameters=[voxel_config, sensor_config, LaunchConfiguration('world_config'),
                         {'planner_backend': LaunchConfiguration('planner_backend')}],
             condition=IfCondition(LaunchConfiguration('start_path_planner')),
         ),

@@ -8,7 +8,7 @@
 ```text
 相机图像 -> ship_detector (YOLO11n-OBB 车辆类别) -> 原图检测多边形
                                              |
-同时间戳 LiDAR 点云 -> 相机投影 -> 多边形内点云 -> 三维栅格 + bbox 中心 -> EGO B-spline -> RViz
+同时间戳 LiDAR 点云 -> 相机投影 -> 多边形内点云 -> 采集时刻位姿变换 -> 起飞世界系体素 + bbox -> EGO -> RViz
 
 兼容路径：相机图像 -> SAM3 实例分割 -> 32SC1 实例掩码 -> 精确像素查询 -> 三维栅格
 ```
@@ -30,11 +30,11 @@ RViz 图像显示项改为 `Vehicle detections`。需要恢复船舶时，将
 
 图像检测框只作为选点 ROI；真正维护、发布并用于规划目标的是**点云中的三维 bbox**。
 点云 bbox 按参考 `pointcloud_cluster_bbox` 逻辑生成：把选中的 3D 点投影到
-`yz`（可配）平面 → 体素化并做欧氏连通聚类 → 对主簇做 PCA 有向矩形 →
+世界系 `xy`（可配）平面 → 体素化并做欧氏连通聚类 → 对主簇做 PCA 有向矩形 →
 沿法向取点云范围，得到 8 角点的 3D OBB 和长度/宽度/高度。投影面、聚类阈值、
 最小框尺寸/法向高度和最小点数都可配置。
 
-3D bbox 在点云坐标系中持续维护：同一类别、同一 3D 区域的新 bbox 不会替换旧 bbox，
+3D bbox 在固定的 `takeoff` 世界坐标系中持续维护：同一类别、同一 3D 区域的新 bbox 不会替换旧 bbox，
 除非其检测置信度严格更高。匹配使用 3D AABB IoU 或中心距离；当前帧没有新 bbox 时旧
 bbox 继续发布，连续 `bbox_timeout_sec` 未匹配才过期。稳定 `track_id` 随
 `/ship/bboxes` 和 `/ship/bbox_target` 输出，因此路径目标是点云 bbox 中心，
@@ -50,7 +50,7 @@ bbox 继续发布，连续 `bbox_timeout_sec` 未匹配才过期。稳定 `track
 检测框和掩码都按原图采集时间匹配点云，不拿最新帧凑配。默认处理有有效三维点的最大
 图像掩码/检测多边形，也可按 ID、类别筛选或分别处理全部实例。
 
-维护的点云 3D bbox 中心作为路径目标；`ship_path_planner` 在 LiDAR 坐标系内规划一条
+维护的点云 3D bbox 中心作为路径目标；`ship_path_planner` 在同一个 `takeoff` 世界坐标系内规划一条
 避开其他点云的局部路径，并发布 `/ship/path`、`/ship/target` 和 RViz Marker 数组。
 
 ## 目录与接口
@@ -73,12 +73,15 @@ bbox 继续发布，连续 `bbox_timeout_sec` 未匹配才过期。稳定 `track
 | 掩码输入 | `/sam3/segmentation`，`ins_seg/msg/SegmentationResult`，兼容模式 |
 | 点云输入 | `/livox/lidar/points`，`sensor_msgs/msg/PointCloud2` |
 | 标定输入 | `/left_camera/camera_info`，可选，必须与检测/掩码图像几何一致 |
-| 船体点云 | `/ship/points`，保留输入点云的坐标系及采集时间 |
+| 位姿输入 | VINS 的米制 `nav_msgs/msg/Odometry`；当前包使用独立的 GPS/NED 兼容配置 |
+| 目标点云 | `/ship/points`，`takeoff` 世界系，保留点云采集时间 |
+| 世界障碍点云 | `/ship/world_cloud`，同一采集时刻的雷达 ROI，变换后供规划和 RViz 使用 |
+| 规划起点位姿 | `/ship/planning_pose`，`PoseStamped`，该帧 LiDAR 在世界系中的位姿 |
 | 三维体素 | `/ship/voxels`，`visualization_msgs/msg/MarkerArray` |
 | 点云 3D bbox | `/ship/bboxes`，`visualization_msgs/msg/MarkerArray`，8 角点 OBB + 标签 |
 | bbox 目标 | `/ship/bbox_target`，`geometry_msgs/msg/PointStamped`，维护的点云 bbox 中心 |
 | 路径目标 | `/ship/target`，`geometry_msgs/msg/PointStamped`，路径实际使用的 bbox 目标 |
-| 规划路径 | `/ship/path`，`nav_msgs/msg/Path`，LiDAR frame 内的轨迹采样 |
+| 规划路径 | `/ship/path`，`nav_msgs/msg/Path`，`takeoff` 世界系内的轨迹采样 |
 | 定时轨迹 | `/ship/trajectory`，`trajectory_msgs/msg/MultiDOFJointTrajectory`，相对时间、位置、速度和加速度 |
 | 路径显示 | `/ship/path_markers`，起点/目标/选中点 AABB/路径线和文字 |
 | 规划状态 | `/ship/path_status`，`std_msgs/msg/String` |
@@ -87,6 +90,48 @@ bbox 继续发布，连续 `bbox_timeout_sec` 未匹配才过期。稳定 `track
 每个占用栅格检查六个面的相邻位置：**空面恰好 4 个为浅绿边缘，≥5 个为红色角点，其余为半透明蓝色**。
 这是按用户规则实现的占用特征分类；稀疏回波、遮挡和斜面也会形成空面，颜色不等同于真实船体语义真值。
 所有邻面统计在完整占用集合上完成，RViz 数量上限不会制造额外空面。多个实例分别统计，不跨船混合。
+
+## 固定起飞世界系与 VINS 接口
+
+2026-11-28 起，检测/掩码栅格入口默认先按**点云采集时间**匹配里程计，应用完整姿态和
+LiDAR→位姿机体的外参，再在 `takeoff` 世界系中做 `floor(point / voxel_size)`。
+网格原点和轴向固定；飞机移动、转向不会移动格子。相机投影和雷达 ROI 仍在原始雷达系中
+完成，bbox 拟合、持续维护、体素分类和 EGO 障碍地图使用变换后的点。
+规划器的局部窗口下边界也对齐到世界格点，起点在一个格子内移动时不会拖动障碍网格。
+体素的占用情况仍按每次观测更新，不把消失或移动的物体无限累积成拖影。
+
+正常开发接口使用 [config/vins_world.yaml](config/vins_world.yaml)：
+
+- 输入为米制 `Odometry`，位置和姿态必须描述同一个机体（VINS 通常是 IMU）。
+  填写实际话题、父/子 frame 及 `lidar_to_body` 外参后，设置 `world_coordinates_confirmed: true`。
+  此模板不依赖 GPS，也不会把 VINS 坐标当经纬度转换。VINS 的局部水平轴无需指向真北。
+- 在起飞前启动时，`world_origin_mode: first_pose` 锁定第一条有效机体位置；之后不再逐帧归零。
+  若启动后还移动过飞机，在起飞前调用 `ros2 service call /mask_voxels/set_takeoff_origin std_srvs/srv/Trigger '{}'`
+  重新锁定当前点，同时清空旧体素、bbox 和路径输入。也支持 `explicit` 配置固定的米制 `world_origin`。
+- 启动时传入 `world_config:=$PWD/config/vins_world.yaml`，并使用新设备对应的 `sensor_config` 和
+  `geometry_config`。VINS 节点本身需另行启动；本轮接通的是其里程计消费接口。
+
+现有水面回放默认使用 [config/scene_water_world.yaml](config/scene_water_world.yaml)。用户确认
+姿态采用 NED；包中的位置为经度/纬度/高度，独立适配器先转为局部 ENU 米制坐标，再处理点云。
+参考点固定为包内第一条位置 `[121.0412009, 31.282023, 3.1]`，从第 300 秒开始播放也不改变原点。
+包内没有起飞事件，因此首条记录位置是本回放的起飞原点参考，不能据此推断精确起飞时刻。
+下视雷达外参沿用已有安装假设并转换到 FRD 机体系；平移外参仍需实测标定。
+经纬度转换采用 WGS84 ECEF→局部 ENU，数值测试对照
+[GeographicLib 官方示例](https://geographiclib.sourceforge.io/html/CartConvert.1.html)。
+
+位姿缓存默认保留 8192 条，按采集时间插值位置与四元数；间隔超过 `pose_max_gap: 0.2 s`
+或距缓存端点超过 `pose_tolerance: 0.03 s` 时等待匹配位姿并清空本次输出，不拿最新位姿替代。
+回放时间倒退会清理旧观测和 bbox，但保留固定原点。规划要求目标、障碍点云和起点位姿的采集
+时间完全一致，世界坐标下不会再次套用雷达 ROI。RViz 固定帧已改为 `takeoff`，地面网格为 XY。
+位姿漂移、外参误差和点云自身噪声仍会影响占用结果；这里没有新增回环优化或逐点运动去畸变。
+
+需要对照旧雷达系结果时显式指定：
+
+```bash
+ros2 launch pointcloud_voxels scene_water.launch.py \
+  world_config:=$PWD/config/sensor_frame.yaml \
+  rviz_config:=$PWD/rviz/ship_voxels_sensor.rviz
+```
 
 ## 构建
 
@@ -134,6 +179,27 @@ python3 -m venv --system-site-packages .venv-yolo
 `detector_python:="$PWD/.venv-yolo/bin/python"`；该目录和模型均被 Git 忽略。
 继续使用 SAM3 时，`seg_q4_node` 仍可能在首次启动下载约 707 MB 的 GGML 权重；
 Python/TorchAO 回退使用原有 `src/Instance_Seg/requirements.txt`。
+
+## PX4 网页飞行仿真
+
+新增独立的 **PX4 SITL + Gazebo Harmonic / x500** 仿真与网页控制台。
+页面提供实时位置、起飞、按住移动、指定位置、悬停和降落。地面网页通过 Wi-Fi 在 ROS 域 84
+发送普通请求，机载执行器在本地域 83 发布 PX4 Offboard 话题。手机只作操作界面，页面断开不触发
+应急返航，电脑发布进程继续发送心跳并执行已接收任务。独立机载监测节点在地面发布进程或
+地面—机载控制链路中断时触发“返回本次起飞点上方并悬停”；应急动作不依赖地面进程，重连后需明确接管。
+不自动接入现有 EGO 轨迹。
+
+```bash
+./scripts/setup_px4_sim.sh       # 首次部署；本机已经完成
+./scripts/px4_sim.sh start       # 打开 Gazebo，同时启动网页
+# 浏览器访问 http://127.0.0.1:8765
+# 手机连接相同 Wi-Fi 后访问 http://电脑的局域网IP:8765
+./scripts/px4_sim.sh stop
+```
+
+仿真源码、模型、依赖、构建和日志均在 Git 忽略的 `sim/` 下，不上传仓库。
+应用源码位于 `apps/px4_web_control/`。操作、接口、断联策略及测试见
+[PX4 网页仿真说明](docs/PX4_WEB_SIM.md)。
 
 ## 工作空间搬迁
 
@@ -193,7 +259,7 @@ Python 虚拟环境的激活脚本和命令入口也包含路径；一般应重�
 消息头不被重写；相机图像 frame_id 为空时依靠显式标定目标系解释，不伪造 TF。
 若有 CameraInfo，其 frame、图像尺寸、ROI/binning 必须符合当前标定，不会自动缩放检测/掩码图像。
 当前支持 `plumb_bob` 和 `rational_polynomial`；鱼眼模型需另行适配。
-新链路直接在原始雷达坐标处理，不依赖里程计、不自行输出世界坐标。
+相机投影仍在原始雷达坐标处理；选点后由 `world_config` 指定的位姿源转换到固定世界系。
 
 检测/分割结果携带原始图像采集时间。节点保留最多 800 帧点云，为延迟结果匹配
 `sync_slop=0.2 s` 内的点云；找不到就跳过，不拿最新点云凑配。Scene_Water 图像与 bag
@@ -324,8 +390,8 @@ B-spline / Rebound / L-BFGS 源码，固定版本
 不依赖 `/home/crl/ego-planner`、ROS 1 或运行时网络下载。
 
 这是原版单机优化核心的静态点云适配，不是整套 EGO-Swarm ROS 2 FSM。
-当前没有里程计／世界系地图，仍以采集时刻的 LiDAR 系原点为起点。
-完整在线重规划、运动补偿及飞控接入属于后续工作。
+当前已用里程计将单帧点云变换到固定起飞世界系，并以采集时刻的 LiDAR 世界位置为起点。
+完整飞行 FSM、跨帧占用融合与该规划器到飞控的闭环接入仍属于后续工作。
 
 ```bash
 ./scripts/build_jazzy.sh
@@ -343,12 +409,12 @@ ros2 launch pointcloud_voxels scene_water.launch.py planner_backend:=astar
 ### 目标点与局部路径
 
 `ship_path_planner` 订阅 `/ship/points`、`/ship/bbox_target` 和
-`/livox/lidar/points`：
+`/ship/world_cloud`、`/ship/planning_pose`：
 
 1. 目标点 = 维护的点云 3D bbox 中心（可选 `target_offset`）；没有 bbox target 时
    回退到选中点云的三维 AABB 中心。有当前检测时取当前选中目标对应的 bbox；
    只有没有当前观测时才从保留 bbox 中按体积/置信度选一个。
-2. 起点默认是 LiDAR 原点 `[0,0,0]`，可通过 `start_point` 覆盖；没有接入里程计闭环。
+2. 起点是该帧 LiDAR 在世界系中的位置；`start_point` 是随该位姿变换的雷达系偏移量。
    默认 `instance_selection: largest`，即一个目标；设为 `all` 时在当前观测中按
    `bbox_target_selection` 选最大体积或最高置信度的 bbox。
 3. 其他 LiDAR 点作为障碍；选中目标点云 AABB 加 `target_exclusion_margin` 后从障碍中排除，
@@ -358,10 +424,10 @@ ros2 launch pointcloud_voxels scene_water.launch.py planner_backend:=astar
    起终点精确固定，起终点速度／加速度为零；逐段 Bezier 凸包细分校验完整曲线，
    再统一拉伸时间，使全曲线欧氏速度／加速度不超过配置上限。
    显式选 `astar` 时才使用旧折线规划，不生成定时轨迹。
-5. 输出保持在点云原始 `avia_frame`；不伪造世界坐标、TF、里程计或控制指令。
+5. 输出统一在固定 `takeoff` 世界系，保留采集时间；不直接发布飞控指令。
 
 失败时仍发布目标/bbox 标记和空路径，状态包括 `empty_target_cloud`、
-`no_obstacle_cloud`、`no_path` 或 `blocked: ...`。参数在
+`no_start_pose`、`no_obstacle_cloud`、`no_path` 或 `blocked: ...`。参数在
 [config/pointcloud_voxels.yaml](config/pointcloud_voxels.yaml) 的 `ship_path_planner` 段：
 `start_point`、`target_offset`、`resolution`、`obstacle_inflation`、`margin_xy/z`、
 `max_grid_cells` 等。EGO 专用参数包括 `ego_max_velocity`（默认 2 m/s）、
@@ -378,9 +444,17 @@ RViz 的 `Point-cloud bbox (maintained)` 显示 `/ship/bboxes` 的 3D OBB 和
 
 规划地图沿用单帧观测策略：ROI 外的点不参与，未观测格按空闲处理，目标 AABB 和
 起终点邻域按既有配置清除。目标中心位于物体内部，因此这是局部轨迹演示，
-不代表可直接飞行的安全降落轨迹；当前 bbox 持续化也没有运动补偿。
+不代表可直接飞行的安全降落轨迹；bbox 已补偿机体运动，但不估计目标自身的速度。
 
 ## 验证与交接
+
+2026-11-28 固定世界系更新：`pointcloud_voxels` 构建通过，包内 CTest 汇总 **95 项，0 错误／失败／跳过**。
+覆盖机体平移/转向后体素和 bbox 保持固定、历史位姿插值、NED/GPS 适配、缺失位姿等待、
+重设原点清理、世界系负坐标规划、同帧障碍/起点匹配，以及规划窗口与固定格点对齐。
+水面包第 300 秒的实际检测→体素→EGO→RViz 通过：925 个选中点、7639 个世界系障碍点，
+399 个轨迹采样点、约 50.53 m 路径；点云和路径均为 `takeoff`，起点与采集位姿一致。
+报告为 [detection_frame.json](data/validation_world_fixed_grid_20261128/detection_frame.json)。
+该验证临时使用船舶类别和已有近似标定，默认车辆类别未改，不代表 VINS 已部署或标定精度验收。
 
 2026-11-27 EGO 实帧联调：水面包第 300 秒，临时设置船舶类别（仓库默认仍是车辆），
 近似几何下生成 399 个采样点、50.64 m 路径、39.79 s 轨迹；采样最大速度 1.68 m/s、

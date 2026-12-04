@@ -1,6 +1,6 @@
 """Simple 3D A* path planning for a bbox-selected target point.
 
-The planner works in the same LiDAR frame as the selected point clouds.  It is
+The planner works in the same fixed frame as the selected point clouds. It is
 deliberately independent of ROS so the collision grid and path can be tested
 offline.  It is a local demonstration, not a replacement for EGO-Planner's
 dynamic trajectory optimization or a closed-loop flight controller.
@@ -118,7 +118,9 @@ def planning_grid(start, target, obstacles, resolution=1.0, inflation=0.5,
         raise ValueError('max_grid_cells must be positive')
 
     margin = np.array([margin_xy, margin_xy, margin_z], dtype=float)
-    lower = np.minimum(start, target) - margin
+    # A moving local window selects a subset of ONE origin-aligned lattice.
+    # Without snapping, sub-cell aircraft motion shifts every obstacle cell.
+    lower = np.floor((np.minimum(start, target) - margin) / resolution) * resolution
     upper = np.maximum(start, target) + margin
     dims = np.floor((upper - lower) / resolution).astype(np.int64) + 1
     if np.any(dims < 1):

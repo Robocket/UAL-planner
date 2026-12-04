@@ -274,6 +274,10 @@ class PointCloudBBoxTracker:
         self._tracks = []
         self._next_id = 1
 
+    def clear(self):
+        """Discard geometry when the coordinate epoch or playback time resets."""
+        self._tracks.clear()
+
     def _geometry(self, observation, track):
         iou = _aabb_iou(observation.bbox.corners, track['corners'])
         distance = float(np.linalg.norm(observation.bbox.center - track['center']))

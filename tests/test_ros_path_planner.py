@@ -12,7 +12,7 @@ ENABLED = os.environ.get('UAL_RUN_ROS_TESTS') == '1'
 if ENABLED:
     import rclpy
     from builtin_interfaces.msg import Time
-    from geometry_msgs.msg import PointStamped
+    from geometry_msgs.msg import PointStamped, PoseStamped
     from nav_msgs.msg import Path
     from rclpy.executors import SingleThreadedExecutor
     from sensor_msgs.msg import PointCloud2
@@ -25,7 +25,7 @@ if ENABLED:
 
 @unittest.skipUnless(ENABLED, 'Requires installed Jazzy packages and UAL_RUN_ROS_TESTS=1')
 class NativePathPlannerTests(unittest.TestCase):
-    def start(self, resolution=0.5, inflation=0.2, margin=2.0, backend='ego'):
+    def start(self, resolution=0.5, inflation=0.2, margin=2.0, backend='ego', world=False):
         prefix = '/planner_test_' + uuid.uuid4().hex
         params = {
             'planner_backend': backend,
@@ -50,6 +50,8 @@ class NativePathPlannerTests(unittest.TestCase):
             'max_grid_cells': 100000,
             'sync_slop': 0.2,
         }
+        if world:
+            params.update(planning_frame='takeoff', start_pose_topic=prefix+'/pose')
         args = ['--ros-args']
         for key, value in params.items():
             encoded = yaml.safe_dump(value, default_flow_style=True).replace('\n...', '').strip()
@@ -74,9 +76,12 @@ class NativePathPlannerTests(unittest.TestCase):
         self.obstacle_pub = self.probe.create_publisher(PointCloud2, prefix+'/obstacle', 10)
         self.bbox_target_pub = self.probe.create_publisher(
             PointStamped, prefix+'/bbox_target', 10)
+        self.pose_pub = self.probe.create_publisher(PoseStamped, prefix+'/pose', 10)
         self.wait(lambda: self.target_pub.get_subscription_count()
                   and self.obstacle_pub.get_subscription_count()
                   and self.bbox_target_pub.get_subscription_count())
+        if world:
+            self.wait(lambda: self.pose_pub.get_subscription_count())
 
     def tearDown(self):
         if hasattr(self, 'executor'):
@@ -94,11 +99,33 @@ class NativePathPlannerTests(unittest.TestCase):
                 return
         self.fail('Timed out waiting for planner messages')
 
-    def cloud(self, points, seconds=100):
+    def cloud(self, points, seconds=100, frame='avia_frame'):
         return point_cloud2.create_cloud_xyz32(
-            Header(stamp=Time(sec=seconds), frame_id='avia_frame'),
+            Header(stamp=Time(sec=seconds), frame_id=frame),
             np.asarray(points, dtype=np.float32).reshape(-1, 3),
         )
+
+    def test_world_path_requires_matching_pose_and_uses_world_coordinates_outside_sensor_roi(self):
+        self.start(world=True)
+        self.obstacle_pub.publish(self.cloud([], seconds=101, frame='takeoff'))
+        self.target_pub.publish(self.cloud([[-5.5, 2, 2], [-4.5, 2, 2]], frame='takeoff'))
+        self.wait(lambda: self.statuses and self.statuses[-1].data == 'no_start_pose')
+        self.assertEqual(len(self.paths[-1].poses), 0)
+        pose = PoseStamped(header=Header(stamp=Time(sec=101), frame_id='takeoff'))
+        pose.pose.position.x, pose.pose.position.y, pose.pose.position.z = -8., 2., 2.
+        pose.pose.orientation.w = 1.
+        self.pose_pub.publish(pose)
+        self.wait(lambda: len(self.planner.pose_cache.messages) == 1)
+        self.assertEqual(len(self.paths[-1].poses), 0)  # latest pose is not a historical start
+        pose.header.stamp.sec = 100
+        self.pose_pub.publish(pose)
+        self.wait(lambda: self.statuses[-1].data == 'no_obstacle_cloud')
+        self.assertEqual(len(self.paths[-1].poses), 0)  # neighbouring snapshot is not reused
+        self.obstacle_pub.publish(self.cloud([], frame='takeoff'))
+        self.wait(lambda: self.paths and len(self.paths[-1].poses) > 1)
+        self.assertEqual(self.paths[-1].header.frame_id, 'takeoff')
+        self.assertAlmostEqual(self.paths[-1].poses[0].pose.position.x, -8.)
+        self.assertAlmostEqual(self.paths[-1].poses[-1].pose.position.x, -5.)
 
     def test_path_uses_bbox_center_and_visualizes_it(self):
         self.start()

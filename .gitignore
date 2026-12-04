@@ -11,6 +11,10 @@
 /models/
 /checkpoints/
 
+# Local PX4/Gazebo sources, generated messages, environments and simulation state.
+/sim/
+Fast-Drone-250
+
 # CMake build artifacts (including in-source builds)
 CMakeCache.txt
 CMakeFiles/
