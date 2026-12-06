@@ -1,9 +1,0 @@
-# Only environment definitions belong in the build context. Application source
-# is mounted from the checkout at runtime; bags and sim downloads never enter it.
-**
-!docker/
-!docker/**
-!scripts/
-!scripts/requirements_px4_sim.txt
-**/__pycache__
-**/*.pyc

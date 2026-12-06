@@ -56,7 +56,7 @@ cd ~/DDD/UAL-planner
 地面网页网关各自的进程；`stop` 仅停止本工作区记录的进程组。
 飞行结束先在网页点击“降落”，确认落地锁定电机，再停止整个仿真。
 
-Docker 部署、工作区挂载和跨设备运行见 [DOCKER.md](DOCKER.md)。仿真启动器在忽略的
+仿真使用本机原生环境，不放入 Orin NX 算法容器。仿真启动器在忽略的
 `sim/runtime/rcS.web-sim` 中先执行 PX4 标准启动脚本，再应用网页仿真参数，确保全新参数库
 也能正确使用 `NAV_DLL_ACT=0`，不会被 x500 的默认值覆盖而等待 QGroundControl。
 控制链路失联仍由机载监测处理；Offboard 丢失后的 `COM_OF_LOSS_T=0.5`、

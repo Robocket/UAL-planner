@@ -5,9 +5,9 @@
 通过检测框选择目标点云；同时保留实例分割掩码模式。
 开发、构建和部署面向 **ROS 2 Jazzy**；原 Noetic 工作空间仅是算法来源，不作为本仓库的运行依赖。
 
-跨设备部署可使用 [Docker 配置与操作说明](docs/DOCKER.md)：`./scripts/docker.sh up` 启动
-ROS 开发容器，`setup-sim` / `sim` 准备并启动 PX4 仿真。工作区直接挂载，网页修改后刷新可见，
-Python 后端重启加载、C++ 增量编译；缓存与本机原生环境隔离，不上传仿真源码或数据。
+Orin NX 部署配置放在仓库外的 `../UAL-deploy/orin-nx/`，单独传输，不纳入 Git。
+算法环境按需手动启动，使用真实传感器与米制里程计；本机 PX4/Gazebo 仿真继续使用原生脚本。
+仓库保留算法与接口源码，不保存 Docker 镜像定义、Compose 配置或容器缓存。
 
 ```text
 相机图像 -> ship_detector (YOLO11n-OBB 车辆类别) -> 原图检测多边形
