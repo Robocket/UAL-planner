@@ -154,6 +154,8 @@ source install/jazzy/setup.bash
 ```
 
 隔离构建使用 `build/jazzy`、`install/jazzy`、`log/jazzy`。
+仅使用 YOLO 检测时，可加 `--cmake-args -DINS_SEG_BUILD_SAM3=OFF` 跳过 SAM3
+依赖下载和分割节点编译；检测节点及消息接口仍正常构建。默认保留 SAM3，恢复时设为 `ON`。
 默认检测后端是 YOLO11n-OBB（DOTA `small vehicle` / `large vehicle`）。代码不提交权重；显式下载并校验：
 
 ```bash
