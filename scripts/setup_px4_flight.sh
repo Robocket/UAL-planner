@@ -36,6 +36,10 @@ sudo -E apt-get install --no-remove --no-install-recommends -y \
 
 source /opt/ros/jazzy/setup.bash
 JOBS=${UAL_BUILD_JOBS:-2}
+# Match the firmware installed on the aircraft. Override both values when the
+# flight controller runs a different PX4 release.
+PX4_MSGS_REF=${PX4_MSGS_REF:-release/1.17}
+PX4_MSGS_COMMIT=${PX4_MSGS_COMMIT:-86d8239e962f6939e05c3737784f60c02fa884db}
 
 retry_network() {
   local attempt
@@ -62,8 +66,14 @@ clone_pinned() {
 }
 
 mkdir -p sim/sources sim/ros_ws/src sim/build sim/install sim/logs
-clone_pinned https://github.com/PX4/px4_msgs.git release/1.16 \
-  392e831c1f659429ca83902e66820d7094591410 sim/ros_ws/src/px4_msgs
+before=$(git -C sim/ros_ws/src/px4_msgs rev-parse HEAD 2>/dev/null || true)
+clone_pinned https://github.com/PX4/px4_msgs.git "$PX4_MSGS_REF" \
+  "$PX4_MSGS_COMMIT" sim/ros_ws/src/px4_msgs
+after=$(git -C sim/ros_ws/src/px4_msgs rev-parse HEAD)
+if [[ "$before" != "$after" ]]; then
+  # Generated interfaces from another PX4 release must not be reused.
+  rm -rf sim/ros_ws/build/px4_msgs sim/ros_ws/install/px4_msgs
+fi
 clone_pinned https://github.com/eProsima/Micro-XRCE-DDS-Agent.git v2.4.3 \
   73622810d984349b80bbac0ef55fc0b694d62222 sim/sources/Micro-XRCE-DDS-Agent
 

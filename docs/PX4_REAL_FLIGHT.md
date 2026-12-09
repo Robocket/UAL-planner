@@ -19,8 +19,9 @@
 
 ## 1. 前提
 
-- **PX4 版本与 px4_msgs 匹配**。仓库默认 `px4_msgs` release/1.16，对应 PX4 v1.16.x；
-  飞控固件其他版本需要改 [setup_px4_flight.sh](../scripts/setup_px4_flight.sh) 中的固定提交。
+- **PX4 版本与 px4_msgs 匹配**。实机控制链默认 `px4_msgs` release/1.17，对应 PX4 v1.17.x；
+  本次连接的 Auterion PX4 FMU v6C.x 报告固件 1.17.0。飞控固件其他版本时，用
+  `PX4_MSGS_REF` / `PX4_MSGS_COMMIT` 覆盖 [setup_px4_flight.sh](../scripts/setup_px4_flight.sh) 的默认提交。
 - **飞控串口接到机载电脑**。典型是 PX4 的 TELEM 口接 Orin 的 UART/USB 转串口；
   需要知道设备节点（如 `/dev/ttyUSB0`）和波特率（如 921600）。
   Orin NX 的 40-pin UART 常见节点是 `/dev/ttyTHS1` / `/dev/ttyTHS2`，USB 转串口通常是
@@ -67,7 +68,7 @@ cd ~/DDD/UAL-live-workspace
 
 - 在缺少 ROS 2 Jazzy 时调用 [install_jazzy.sh](../scripts/install_jazzy.sh)；
 - 安装 DDS Agent 编译依赖；
-- 克隆并编译 `px4_msgs` release/1.16；
+- 克隆并编译 `px4_msgs` release/1.17（可用 `PX4_MSGS_REF` / `PX4_MSGS_COMMIT` 覆盖）；
 - 编译并安装 `Micro-XRCE-DDS-Agent` v2.4.3 到 `sim/install/agent/`。
 
 不会安装 PX4 SITL、Gazebo 或 RViz 桌面，也不会打开串口或启动飞控。
@@ -130,10 +131,14 @@ UAL_CONTROL_DISCOVERY_RANGE=SUBNET ./scripts/px4_web.sh start
 
 2026-12-09 在 Orin NX（aarch64 / Ubuntu 24.04 / L4T 39.2.2）完成：
 
-- 原生 ROS 2 Jazzy、`px4_msgs` release/1.16、Micro-XRCE-DDS-Agent v2.4.3 构建；
+- 原生 ROS 2 Jazzy、`px4_msgs` release/1.17、Micro-XRCE-DDS-Agent v2.4.3 构建；
+- 飞控通过 USB 接入 Orin：`/dev/ttyACM0`，Auterion PX4 FMU v6C.x，MAVLink 心跳正常，
+  固件报告 1.17.0；`szxq` 已加入 `dialout` 组；
+- 飞控当前 `UXRCE_DDS_CFG=0`、`UXRCE_DDS_DOM_ID=0`，即 uXRCE-DDS 尚未启用，
+  因此还没有 `/fmu/...` 话题；需要先在 QGC 选择 TELEM 口并重启飞控；
 - `px4_flight.sh start --udp` 启动 agent/watchdog/onboard，域 83 自检通过；
 - 地面电脑的 `px4_web.sh` 通过 Wi-Fi 收到 Orin 的 `/ual_sim/control/state`
   （epoch、`guard_ready=true`、域 84），证明地面—机载控制域可发现；
-- 因 Orin 当时没有飞控串口设备，未读取 PX4 遥测、未解锁、未起飞；
-  真实飞控话题、preflight、Offboard 和返航悬停仍需接上飞控后现场验证。
+- 未读取 PX4 遥测、未解锁、未起飞。真实飞控话题、preflight、Offboard 和返航悬停
+  仍需启用 uXRCE-DDS 并接好 TELEM 线后现场验证。
 
