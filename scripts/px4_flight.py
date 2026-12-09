@@ -116,7 +116,15 @@ def probe(namespace):
 
     domain = int(os.environ.get("UAL_PX4_DOMAIN_ID", "83"))
     root = topic_root(namespace)
-    local_topic = f"{root}/fmu/out/vehicle_local_position"
+    # PX4 1.17 appends _v1 to messages whose MESSAGE_VERSION is 1.
+    try:
+        from px4_msgs.msg import VehicleLocalPosition, VehicleStatus
+        from px4_web_control.ros_bridge import topic as px4_topic
+        local_topic = px4_topic(namespace, "out", "vehicle_local_position", VehicleLocalPosition)
+        vehicle_status_topic = px4_topic(namespace, "out", "vehicle_status", VehicleStatus)
+    except ImportError:
+        local_topic = f"{root}/fmu/out/vehicle_local_position"
+        vehicle_status_topic = f"{root}/fmu/out/vehicle_status"
     status_topic = f"{root}/safety/status"
     rclpy.init(args=[], domain_id=domain)
     node = rclpy.create_node("ual_flight_probe")
@@ -140,8 +148,8 @@ def probe(namespace):
         else:
             print(f"未收到 {status_topic}；检查 onboard 是否运行、域 {domain} 是否一致。")
         print(f"{local_topic} 发布者数量：{node.count_publishers(local_topic)}")
-        print(f"{root}/fmu/out/vehicle_status 发布者数量："
-              f"{node.count_publishers(f'{root}/fmu/out/vehicle_status')}")
+        print(f"{vehicle_status_topic} 发布者数量："
+              f"{node.count_publishers(vehicle_status_topic)}")
     finally:
         node.destroy_node()
         rclpy.try_shutdown()
@@ -155,7 +163,7 @@ def status():
     for record in flight:
         state = "running" if alive(record) else "stopped"
         print(f'{record["name"]}: {state} (PID {record["pid"]})')
-    print(f"机载域 83 · 日志：{SIM / 'logs'}")
+    print(f"机载域 {os.environ.get('UAL_PX4_DOMAIN_ID', '83')} · 日志：{SIM / 'logs'}")
     namespace = os.environ.get("UAL_NAMESPACE", "ual_sim").strip("/")
     try:
         probe(namespace)

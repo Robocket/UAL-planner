@@ -23,6 +23,7 @@ if [[ "$UAL_PX4_DOMAIN_ID" == "$UAL_CONTROL_DOMAIN_ID" ]]; then
 fi
 # The DDS Agent and onboard private side stay on the aircraft loopback.
 export ROS_DOMAIN_ID="$UAL_PX4_DOMAIN_ID"
+export XRCE_DOMAIN_ID_OVERRIDE="$UAL_PX4_DOMAIN_ID"
 export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 PYTHON_BIN=${UAL_PYTHON:-$ROOT/sim/venv/bin/python}
 if [[ ! -x "$PYTHON_BIN" ]]; then PYTHON_BIN=python3; fi
