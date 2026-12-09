@@ -16,6 +16,8 @@ class ServiceSplit(unittest.TestCase):
             {"name": "onboard", "pid": 999001, "start": None, "service": "sim"},
             {"name": "web", "pid": 999002, "start": None, "service": "web"},
             {"name": "web_lan", "pid": 999003, "start": None, "service": "web"},
+            {"name": "agent", "pid": 999004, "start": None, "service": "flight"},
+            {"name": "flight-onboard", "pid": 999005, "start": None, "service": "flight"},
         ], self.path)
 
     def tearDown(self):
@@ -28,16 +30,25 @@ class ServiceSplit(unittest.TestCase):
         self.assertEqual(px4_runtime.service_of({"name": "web"}), "web")
         self.assertEqual(px4_runtime.service_of({"name": "web_lan"}), "web")
         self.assertEqual(px4_runtime.service_of({"name": "px4"}), "sim")
+        self.assertEqual(px4_runtime.service_of({"name": "agent", "service": "flight"}), "flight")
 
-    def test_stopping_web_keeps_simulation_records(self):
+    def test_stopping_web_keeps_simulation_and_flight_records(self):
         px4_runtime.stop_service("web", self.path)
         remaining = px4_runtime.records(self.path)
-        self.assertEqual([record["name"] for record in remaining], ["onboard"])
+        self.assertEqual([record["name"] for record in remaining],
+                         ["onboard", "agent", "flight-onboard"])
 
-    def test_stopping_sim_keeps_web_records(self):
+    def test_stopping_sim_keeps_web_and_flight_records(self):
         px4_runtime.stop_service("sim", self.path)
         remaining = px4_runtime.records(self.path)
-        self.assertEqual([record["name"] for record in remaining], ["web", "web_lan"])
+        self.assertEqual([record["name"] for record in remaining],
+                         ["web", "web_lan", "agent", "flight-onboard"])
+
+    def test_stopping_flight_keeps_simulation_and_web_records(self):
+        px4_runtime.stop_service("flight", self.path)
+        remaining = px4_runtime.records(self.path)
+        self.assertEqual([record["name"] for record in remaining],
+                         ["onboard", "web", "web_lan"])
 
     def test_wildcard_host_uses_loopback_url(self):
         self.assertEqual(px4_runtime.browse_url("0.0.0.0", 8765), "http://127.0.0.1:8765")

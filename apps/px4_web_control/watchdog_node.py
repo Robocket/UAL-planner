@@ -8,12 +8,13 @@ from rclpy.executors import ExternalShutdownException
 from std_msgs.msg import Empty, String
 
 from .link_watchdog import LinkWatchdog
+from .transport import topic_root
 
 
 class WatchdogNode(Node):
     def __init__(self):
         super().__init__("ual_control_link_watchdog")
-        prefix = f'/{os.environ.get("UAL_NAMESPACE", "ual_sim").strip("/")}/safety'
+        prefix = f'{topic_root(os.environ.get("UAL_NAMESPACE", "ual_sim"))}/safety'
         self.request_pub = self.create_publisher(String, prefix + "/request", 10)
         self.alive_pub = self.create_publisher(Empty, prefix + "/watchdog_alive", 1)
         self.detector = LinkWatchdog(self.emit)

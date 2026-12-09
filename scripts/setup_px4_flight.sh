@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Prepare the native flight-control stack on the aircraft companion computer.
+#
+# Installs only the pieces the real-aircraft path needs:
+#   ROS 2 Jazzy + px4_msgs + Micro-XRCE-DDS Agent
+# It never builds PX4 SITL or Gazebo.  Run it on the Orin / companion computer
+# with the flight controller connected later; it does not open the serial port.
+set -eo pipefail
+ROOT=$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$ROOT"
+
+source /etc/os-release
+if [[ "${ID:-}" != ubuntu || "${VERSION_CODENAME:-}" != noble ]]; then
+  echo '机载控制链按 Ubuntu 24.04 Noble / ROS 2 Jazzy 准备。' >&2
+  exit 1
+fi
+case "$(uname -m)" in
+  x86_64|aarch64) ;;
+  *) echo "不支持的架构：$(uname -m)" >&2; exit 1 ;;
+esac
+sudo -n true 2>/dev/null || {
+  echo '需要 sudo 安装编译依赖；请在本机终端先执行一次 sudo -v。' >&2
+  exit 1
+}
+
+if [[ ! -f /opt/ros/jazzy/setup.bash ]]; then
+  echo '未检测到 ROS 2 Jazzy，先安装官方基础环境…'
+  sudo -E bash "$ROOT/scripts/install_jazzy.sh"
+fi
+
+echo '安装 DDS Agent 编译依赖…'
+sudo -E apt-get update
+sudo -E apt-get install --no-remove --no-install-recommends -y \
+  build-essential cmake git python3-colcon-common-extensions \
+  libasio-dev libtinyxml2-dev libspdlog-dev libxml2-utils python3-aiohttp
+
+source /opt/ros/jazzy/setup.bash
+JOBS=${UAL_BUILD_JOBS:-2}
+
+retry_network() {
+  local attempt
+  for attempt in 1 2 3; do
+    if "$@"; then return 0; fi
+    echo "网络下载失败（第 $attempt/3 次），保留已有缓存。" >&2
+    if [[ $attempt != 3 ]]; then sleep 2; fi
+  done
+  return 1
+}
+
+clone_pinned() {
+  local url=$1 ref=$2 commit=$3 path=$4
+  if [[ ! -d "$path/.git" ]]; then
+    retry_network git clone --depth 1 --branch "$ref" "$url" "$path"
+  fi
+  if [[ "$(git -C "$path" rev-parse HEAD)" != "$commit" ]]; then
+    if [[ -n "$(git -C "$path" status --porcelain)" ]]; then
+      echo "$path 存在修改，无法切换到固定版本 $commit" >&2; exit 1
+    fi
+    retry_network git -C "$path" fetch --depth 1 origin "$commit"
+    git -C "$path" checkout --detach "$commit"
+  fi
+}
+
+mkdir -p sim/sources sim/ros_ws/src sim/build sim/install sim/logs
+clone_pinned https://github.com/PX4/px4_msgs.git release/1.16 \
+  392e831c1f659429ca83902e66820d7094591410 sim/ros_ws/src/px4_msgs
+clone_pinned https://github.com/eProsima/Micro-XRCE-DDS-Agent.git v2.4.3 \
+  73622810d984349b80bbac0ef55fc0b694d62222 sim/sources/Micro-XRCE-DDS-Agent
+
+echo '编译 px4_msgs…'
+colcon --log-base sim/ros_ws/log build --base-paths sim/ros_ws/src \
+  --packages-select px4_msgs \
+  --build-base sim/ros_ws/build --install-base sim/ros_ws/install \
+  --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release
+
+echo '编译 Micro-XRCE-DDS Agent…'
+cmake -S sim/sources/Micro-XRCE-DDS-Agent -B sim/build/agent \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$ROOT/sim/install/agent" \
+  -DUAGENT_SUPERBUILD=OFF -DUAGENT_USE_SYSTEM_FASTDDS=ON -DUAGENT_USE_SYSTEM_FASTCDR=ON \
+  -DUAGENT_LOGGER_PROFILE=OFF -DUAGENT_P2P_PROFILE=OFF
+cmake --build sim/build/agent -j "$JOBS"
+cmake --install sim/build/agent
+
+echo '机载控制链依赖已就绪：'
+echo "  px4_msgs: $ROOT/sim/ros_ws/install/setup.bash"
+echo "  agent:    $ROOT/sim/install/agent/bin/MicroXRCEAgent"
+echo '下一步：接好飞控串口，运行 ./scripts/px4_flight.sh start --device <串口> --baud <波特率>'

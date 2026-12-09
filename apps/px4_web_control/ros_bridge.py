@@ -7,12 +7,13 @@ from px4_msgs.msg import (OffboardControlMode, TrajectorySetpoint, VehicleComman
                           BatteryStatus, VehicleThrustSetpoint)
 
 from .control import Controller
+from .transport import topic_root
 
 
 def topic(namespace, direction, name, message_type):
     version = getattr(message_type, "MESSAGE_VERSION", 0)
     suffix = f"_v{version}" if version else ""
-    return f"/{namespace}/fmu/{direction}/{name}{suffix}"
+    return f"{topic_root(namespace)}/fmu/{direction}/{name}{suffix}"
 
 
 class PX4Bridge(Node):

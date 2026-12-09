@@ -18,7 +18,7 @@ SIM = ROOT / "sim"
 RUNTIME = SIM / "runtime"
 REGISTRY = RUNTIME / "processes.json"
 LOCK = RUNTIME / "supervisor.lock"
-SERVICES = ("sim", "web")
+SERVICES = ("sim", "web", "flight")
 # Records written before the split do not carry a service field.
 WEB_RECORD_NAMES = {"web", "web_lan"}
 
@@ -134,6 +134,12 @@ def browse_url(host, port):
     target = "127.0.0.1" if host in ("", "0.0.0.0") else host
     literal = f"[{target}]" if ":" in target else target
     return f"http://{literal}:{port}"
+
+
+def topic_root(namespace):
+    """Match PX4's default namespace (empty) or a named namespace."""
+    namespace = (namespace or "").strip("/")
+    return f"/{namespace}" if namespace else ""
 
 
 def print_lan_urls(port, host=None):

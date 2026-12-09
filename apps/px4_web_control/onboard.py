@@ -14,14 +14,14 @@ from std_msgs.msg import Empty, String
 from std_srvs.srv import Trigger
 
 from .ros_bridge import PX4Bridge
-from .transport import FreshnessGate, public_topics
+from .transport import FreshnessGate, public_topics, topic_root
 
 
 class FlightExecutor(PX4Bridge):
     def __init__(self, namespace, context):
         super().__init__(namespace, context)
         self.guard_at = -1e9
-        self.safety_prefix = f"/{namespace}/safety"
+        self.safety_prefix = f"{topic_root(namespace)}/safety"
         self.create_subscription(Empty, f"{self.safety_prefix}/watchdog_alive", self.guard_alive, 1)
         self.create_subscription(String, f"{self.safety_prefix}/request", self.emergency_request, 10)
         self.create_service(Trigger, f"{self.safety_prefix}/return_home_hold", self.emergency_service)

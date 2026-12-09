@@ -47,8 +47,15 @@ class FreshnessGate:
         return client
 
 
+def topic_root(namespace):
+    """Return '' for PX4's default namespace or '/name' for a named one."""
+    namespace = (namespace or "").strip("/")
+    return f"/{namespace}" if namespace else ""
+
+
 def public_topics(namespace):
-    return {name: f"/{namespace}/control/{name}" for name in ("request", "state", "result")}
+    root = topic_root(namespace)
+    return {name: f"{root}/control/{name}" for name in ("request", "state", "result")}
 
 
 def disconnected_state():

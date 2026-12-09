@@ -15,7 +15,7 @@ import uuid
 
 from px4_runtime import (
     ROOT, SIM, SupervisorLock, alive, check_port, identity, owned, records,
-    save, service_of, stop_service,
+    save, service_of, stop_service, topic_root,
 )
 
 
@@ -80,7 +80,7 @@ def wait_ready(processes):
     def update(message):
         status.update(json.loads(message.data))
 
-    probe.create_subscription(String, f"/{namespace}/safety/status", update, 1)
+    probe.create_subscription(String, f"{topic_root(namespace)}/safety/status", update, 1)
     try:
         deadline = time.monotonic() + 50
         while time.monotonic() < deadline:

@@ -188,16 +188,18 @@ ros2 topic echo /ual_sim/control/state --qos-reliability best_effort
 
 这些环境变量的含义见 [ROS 2 官方发现配置](https://github.com/ros2/ros2_documentation/blob/jazzy/source/Tutorials/Advanced/Improved-Dynamic-Discovery.rst)。
 
-将来连接实机 PX4 时，在机载电脑分别运行以下两个长驻进程，地面电脑仍运行 `ground`：
+将来连接实机 PX4 时，在机载电脑运行：
 
 ```bash
-./scripts/px4_control.sh watchdog
-# 另一终端；需本机已接通 DDS Agent、匹配的 px4_msgs 与 PX4
-./scripts/px4_control.sh onboard
+./scripts/setup_px4_flight.sh      # 首次：ROS 2 Jazzy + px4_msgs + DDS Agent
+./scripts/px4_flight.sh start      # Agent / watchdog / onboard
+./scripts/px4_flight.sh status
 ```
 
-目前自动部署的是仿真，未配置真实飞控串口、传感器标定或机载系统服务。飞行执行器及链路
-监测必须与无人机同侧运行；如果把它们也放在地面电脑上，Wi-Fi 中断后就无法执行本地应急。
+地面电脑仍运行 `ground` 或 `px4_web.sh`。目前自动部署的是仿真；真实飞控串口、
+传感器标定和 uXRCE-DDS 命名空间仍需按
+[PX4 实机机载控制链](PX4_REAL_FLIGHT.md) 人工确认。飞行执行器及链路监测必须与无人机
+同侧运行；如果把它们也放在地面电脑上，Wi-Fi 中断后就无法执行本地应急。
 
 ## 应急动作与接管规则
 
