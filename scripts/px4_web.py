@@ -85,7 +85,7 @@ def start(host, port):
                 stop_service("web")
         raise
     url = browse_url(host, port)
-    if not state.get("connected") and owned("sim"):
+    if not state.get("connected") and (owned("sim") or owned("flight")):
         # The gateway answers HTTP before it receives the first state packet.
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline and not state.get("connected"):
@@ -95,11 +95,12 @@ def start(host, port):
             except (OSError, ValueError):
                 pass
     if state.get("connected"):
-        print(f"网页已启动并连接机载仿真：{url}")
-    elif owned("sim"):
-        print(f"网页已启动：{url}（机载仿真正在连接；用 ./scripts/px4_web.sh status 确认）")
+        print(f"网页已启动并连接机载 PX4：{url}")
+    elif owned("sim") or owned("flight"):
+        print(f"网页已启动：{url}（机载链正在连接；用 ./scripts/px4_web.sh status 确认）")
     else:
-        print(f"网页已启动：{url}（尚未连接机载仿真；启动 ./scripts/px4_sim.sh start 后自动连接）")
+        print(f"网页已启动：{url}（尚未连接机载；仿真 ./scripts/px4_sim.sh start，"
+              f"实机 ./scripts/px4_flight.sh start）")
     print_lan_urls(port, host)
 
 
@@ -111,6 +112,8 @@ def stop():
         print("提示：若飞行中停止网页，机载链路监测约 2 秒后会触发返航悬停。")
     if owned("sim"):
         print("仿真仍在运行；如需停止：./scripts/px4_sim.sh stop")
+    if owned("flight"):
+        print("机载实机链仍在运行；如需停止：./scripts/px4_flight.sh stop")
 
 
 def status():
@@ -127,7 +130,7 @@ def status():
         try:
             state = fetch_state(host, port)
             link = "已连接" if state.get("connected") else "未连接"
-            print(f'  地址：{browse_url(host, port)} · 机载仿真：{link}')
+            print(f'  地址：{browse_url(host, port)} · 机载：{link}')
         except (OSError, ValueError):
             print(f'  地址：{browse_url(host, port)} · HTTP 未响应')
     main = next((record for record in web if record.get("name") == "web"), None)
@@ -135,7 +138,12 @@ def status():
         host, port = record_host_port(main)
         print_lan_urls(port, host)
     print(f"日志：{SIM / 'logs'}")
-    print("仿真：运行中" if owned("sim") else "仿真：未运行（./scripts/px4_sim.sh start）")
+    if owned("flight"):
+        print("机载实机链：运行中（./scripts/px4_flight.sh status）")
+    elif owned("sim"):
+        print("仿真：运行中（./scripts/px4_sim.sh status）")
+    else:
+        print("机载：未运行（仿真 ./scripts/px4_sim.sh start 或实机 ./scripts/px4_flight.sh start）")
 
 
 def lan(host, port):
