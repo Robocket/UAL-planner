@@ -42,19 +42,24 @@
 
 ## 单机仿真
 
-本机已完成部署：
+仿真与网页由两个脚本分别管理，启动顺序不限：
 
 ```bash
 cd ~/DDD/UAL-planner
-./scripts/px4_sim.sh start
+./scripts/px4_sim.sh start       # 仅启动仿真（Agent / PX4 / 机载监测 / 机载执行）
+./scripts/px4_web.sh start       # 仅启动网页网关
 # 打开 http://127.0.0.1:8765
-./scripts/px4_sim.sh status
-./scripts/px4_sim.sh stop
+./scripts/px4_web.sh stop        # 只停止网页
+./scripts/px4_sim.sh stop        # 只停止仿真
 ```
 
-`start --headless` 不打开 Gazebo 桌面窗口。默认启动 Agent、PX4、机载监测、机载执行、
-地面网页网关各自的进程；`stop` 仅停止本工作区记录的进程组。
-飞行结束先在网页点击“降落”，确认落地锁定电机，再停止整个仿真。
+`px4_sim.sh start --headless` 不打开 Gazebo 桌面窗口。`px4_sim.sh start` 默认启动 Agent、
+PX4、机载监测、机载执行各自的进程，不再同时启动网页；`px4_web.sh start` 只启动地面网关，
+可以在仿真之前、之后或完全没有仿真时运行，仿真重启后网页会自动重新连接。
+`stop` 只停止本工作区记录的、属于自己服务的进程组，两个服务互不牵连。
+飞行结束先在网页点击“降落”，确认落地锁定电机，再依次停止网页和仿真。
+飞行中停止网页等于地面发布进程退出，机载监测会在约 2 秒后触发返航悬停，
+因此不要用停网页的方式“重启”飞行中的控制台。
 
 仿真使用本机原生环境，不放入 Orin NX 算法容器。仿真启动器在忽略的
 `sim/runtime/rcS.web-sim` 中先执行 PX4 标准启动脚本，再应用网页仿真参数，确保全新参数库
@@ -97,6 +102,8 @@ PATH="$PWD/sim/venv/bin:$PATH" make -C sim/sources/PX4-Autopilot -j2 px4_sitl_de
 ./scripts/px4_sim.sh start
 ```
 
+网页网关无需随仿真停止，仿真重启后会自动重新连接。
+
 实机固件同样需要启用该 **out** 发布项；没有启用时飞行中的油门读数为空，不影响普通控制。
 
 2026-12-04 油门与电池显示验证：42 项后端测试通过，覆盖无效值、过期数据、真实零值、
@@ -109,7 +116,7 @@ PX4/Gazebo 实飞流程读到了地面电池遥测和悬停推力，经目标点
 网页网关默认监听 `0.0.0.0:8765`。手机与运行网页网关的电脑连接同一 Wi-Fi 后，
 在手机浏览器访问 `http://电脑的局域网IP:8765`，例如
 `http://192.168.0.100:8765`；更换 Wi-Fi 或 DHCP 分配变化后需使用新的电脑 IP。
-`./scripts/px4_sim.sh status` 和启动输出会显示当前网卡的手机访问地址。
+`./scripts/px4_web.sh status` 和启动输出会显示当前网卡的手机访问地址。
 手机上的 `127.0.0.1` 指向手机自身，不能用于访问电脑。
 
 手机只需要浏览器，不需要安装 ROS。通信路径为：手机浏览器 → 地面电脑网页网关 →
@@ -119,14 +126,19 @@ PX4/Gazebo 实飞流程读到了地面电池遥测和悬停推力，经目标点
 不触发应急返航：已接收的起飞、目标点和降落继续执行，按住移动在释放或短时指令到期时停止。
 
 Host 校验只接受实际接入网卡的 IP 地址（本机连接另允许 localhost），WebSocket 必须同源。
-需要恢复仅本机访问时，启动前设置 `UAL_WEB_HOST=127.0.0.1`。
-旧版已运行的本机入口可以附加局域网进程，不中断现有会话：
+需要仅本机访问时，直接让网页只监听回环地址：
 
 ```bash
-./scripts/px4_sim.sh web-lan --host 192.168.0.100
+./scripts/px4_web.sh start --host 127.0.0.1
 ```
 
-附加进程同样由 `px4_sim.sh stop` 管理；更新后正常重新 start 将由单一网关同时服务本机与局域网。
+已经运行的网页入口可以附加局域网进程，不中断现有会话：
+
+```bash
+./scripts/px4_web.sh lan --host 192.168.0.100
+```
+
+附加进程同样由 `px4_web.sh stop` 管理；正常重新 start 将由单一网关同时服务本机与局域网。
 
 ## 两台电脑连接同一 Wi-Fi
 
@@ -137,19 +149,24 @@ Host 校验只接受实际接入网卡的 IP 地址（本机连接另允许 loca
 **仿真所在电脑（机载角色）**：
 
 ```bash
-UAL_CONTROL_DISCOVERY_RANGE=SUBNET ./scripts/px4_sim.sh start --no-web
+UAL_CONTROL_DISCOVERY_RANGE=SUBNET ./scripts/px4_sim.sh start
 # 可同时添加 --headless
 ```
 
-**地面电脑（网页角色）**：需要仓库中的 `apps/px4_web_control/` 和 `scripts/px4_control.sh`、
-ROS 2 Jazzy 的 rclpy/std_msgs，以及 aiohttp；无需 Gazebo、PX4 源码或 px4_msgs。
+**地面电脑（网页角色）**：需要仓库中的 `apps/px4_web_control/`、`scripts/px4_control.sh`
+和 `scripts/px4_web.sh`、ROS 2 Jazzy 的 rclpy/std_msgs，以及 aiohttp；无需 Gazebo、PX4 源码或 px4_msgs。
 
 ```bash
 # 若还没有 Python 网页依赖，在地面电脑创建独立环境
 python3 -m venv --without-pip --system-site-packages .venv-ground
 .venv-ground/bin/python -m pip install aiohttp==3.11.18
 
+# 前台运行，Ctrl-C 停止
 UAL_PYTHON="$PWD/.venv-ground/bin/python" ./scripts/px4_control.sh ground
+
+# 或者交给管理脚本在后台运行，由 px4_web.sh stop 停止
+export UAL_CONTROL_DISCOVERY_RANGE=SUBNET
+UAL_PYTHON="$PWD/.venv-ground/bin/python" ./scripts/px4_web.sh start
 # 在这台电脑打开 http://127.0.0.1:8765
 ```
 
@@ -300,7 +317,7 @@ PLAYWRIGHT_BROWSERS_PATH="$PWD/sim/browsers" sim/venv/bin/python -m playwright i
 # 网关运行后验证布局/触摸交互；浏览器隔离替换 WebSocket，不向 ROS 发布指令
 sim/venv/bin/python scripts/verify_px4_web_layout.py
 
-# 启动单机仿真后依次验证；测试会起飞并自动清理降落
+# 分别启动仿真和网页后依次验证；测试会起飞并自动清理降落
 sim/venv/bin/python scripts/verify_px4_web_sim.py
 source /opt/ros/jazzy/setup.bash
 source sim/ros_ws/install/setup.bash
@@ -324,7 +341,8 @@ sim/venv/bin/python scripts/verify_px4_emergency.py
 2026-11-27 本机验证：25 项逻辑测试通过；两套真实 Gazebo/PX4/浏览器流程通过。
 冻结整个地面网关后，机载端返回距起飞点约 0.16 m 处、保持约 1.94 m 高度悬停；
 独立机载服务触发时返回误差约 0.09 m，验证后均由明确降落指令落地锁定电机。
-`start --no-web` 与单独 `px4_control.sh ground` 在 SUBNET 模式下完成本机角色拆分启动检查；
+`start --no-web` 与单独 `px4_control.sh ground` 在 SUBNET 模式下完成本机角色拆分启动检查
+（该版本命令现已拆分为 `px4_sim.sh start` 与 `px4_web.sh start`）；
 网页手机宽度无横向溢出，浏览器无脚本或控制台错误。
 
 2026-11-28 更新验证：34 项测试通过，两套 Gazebo/PX4/浏览器流程通过。
@@ -332,3 +350,8 @@ sim/venv/bin/python scripts/verify_px4_emergency.py
 没有触发应急。冻结电脑发布进程后，机载端返回起飞点约 0.20 m 范围内、保持约 1.99 m
 高度悬停；独立机载服务触发时返回误差约 0.06 m。恢复电脑进程不自动解除应急，明确接管
 和后续降落均通过，验证结束后已落地并锁定电机。
+
+2026-12-09 网页与仿真拆分验证：50 项 PX4 测试通过（新增 5 项服务注册表隔离测试）。
+先启动网页再启动仿真、运行中单独重启网页、只停止网页保留仿真、只停止仿真保留网页，
+均按预期工作。真实 Gazebo/PX4/浏览器正常飞行流程与地面网关冻结应急流程通过，
+验证后均落地并锁定电机。

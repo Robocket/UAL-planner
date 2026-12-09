@@ -88,4 +88,4 @@ export CMAKE_BUILD_PARALLEL_LEVEL="$JOBS" MAKEFLAGS="-j$JOBS"
 colcon --log-base sim/ros_ws/log build --base-paths sim/ros_ws/src \
   --build-base sim/ros_ws/build --install-base sim/ros_ws/install \
   --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release > sim/logs/messages-build.log 2>&1
-echo '部署完成。运行 ./scripts/px4_sim.sh start，然后打开 http://127.0.0.1:8765'
+echo '部署完成。分别运行 ./scripts/px4_sim.sh start 和 ./scripts/px4_web.sh start，然后打开 http://127.0.0.1:8765'

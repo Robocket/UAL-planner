@@ -188,7 +188,10 @@ Python/TorchAO 回退使用原有 `src/Instance_Seg/requirements.txt`。
 
 ## PX4 网页飞行仿真
 
-新增独立的 **PX4 SITL + Gazebo Harmonic / x500** 仿真与网页控制台。
+**PX4 SITL + Gazebo Harmonic / x500** 仿真与网页控制台已拆成两个独立服务：
+`px4_sim.sh` 只启动仿真（Agent、PX4、Gazebo、机载监测与机载执行），
+`px4_web.sh` 只启动网页网关。两者启动顺序不限、生命周期互不影响，
+可以只开仿真不开网页，也可以单独重启网页而不重启 Gazebo。
 页面提供实时位置、起飞、按住移动、指定位置、悬停和降落。地面网页通过 Wi-Fi 在 ROS 域 84
 发送普通请求，机载执行器在本地域 83 发布 PX4 Offboard 话题。手机只作操作界面，页面断开不触发
 应急返航，电脑发布进程继续发送心跳并执行已接收任务。独立机载监测节点在地面发布进程或
@@ -197,11 +200,18 @@ Python/TorchAO 回退使用原有 `src/Instance_Seg/requirements.txt`。
 
 ```bash
 ./scripts/setup_px4_sim.sh       # 首次部署；本机已经完成
-./scripts/px4_sim.sh start       # 打开 Gazebo，同时启动网页
+./scripts/px4_sim.sh start       # 仅启动仿真（Gazebo / PX4 / 机载）
+./scripts/px4_web.sh start       # 仅启动网页控制台
 # 浏览器访问 http://127.0.0.1:8765
 # 手机连接相同 Wi-Fi 后访问 http://电脑的局域网IP:8765
-./scripts/px4_sim.sh stop
+./scripts/px4_web.sh stop        # 只停止网页
+./scripts/px4_sim.sh stop        # 只停止仿真
 ```
+
+飞行中停止网页会让地面发布进程退出，机载监测约 2 秒后触发返航悬停；正常流程先在网页降落，
+确认落地锁定电机，再停止网页和仿真。`px4_sim.sh start --headless` 不打开 Gazebo 窗口；
+`px4_web.sh start --host 127.0.0.1` 只允许本机访问。各自的运行状态用
+`./scripts/px4_sim.sh status` 和 `./scripts/px4_web.sh status` 查看。
 
 仿真源码、模型、依赖、构建和日志均在 Git 忽略的 `sim/` 下，不上传仓库。
 应用源码位于 `apps/px4_web_control/`。操作、接口、断联策略及测试见
