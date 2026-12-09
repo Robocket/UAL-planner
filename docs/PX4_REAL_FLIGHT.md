@@ -39,6 +39,48 @@
 - **QGC 已完成**传感器校准、遥控器/失效保护、电池和 preflight 检查。
   网页只做飞行控制，不做固件刷写、校准或参数配置。
 
+### 没有 USB 转串口时：直接接 Orin 40-pin UART
+
+Orin NX 的 40-pin 排针本身有一路 3.3V TTL UART，不需要 USB-TTL：
+
+| Orin 40-pin | 功能 | 接到飞控 TELEM |
+|---|---|---|
+| Pin 8 | UART1 TX | TELEM RX（飞控收） |
+| Pin 10 | UART1 RX | TELEM TX（飞控发） |
+| Pin 6（或 9/14/20/25/30/34/39） | GND | TELEM GND |
+
+常见 Pixhawk 6-pin TELEM 定义是：1=VCC(5V)、2=TX、3=RX、4=CTS、5=RTS、6=GND；
+以飞控实际丝印/引脚图为准。只接 TX、RX、GND 三根，**不要接 VCC/5V**，
+飞控和 Orin 分别供电时务必共地。
+
+如果 TELEM 线是 JST-GH 1.25mm 6-pin，需要一根 JST-GH 转 2.54mm 杜邦的转接线，
+或 JST-GH pigtail + 杜邦线；不要直接硬插 40-pin 排针。
+
+先在 Orin 上确认 UART 可用：
+
+```bash
+stty -F /dev/ttyTHS1 921600
+systemctl is-active serial-getty@ttyTHS1   # 应为 inactive
+```
+
+然后设置 QGC 参数并启动：
+
+```text
+UXRCE_DDS_CFG    = 101       # TELEM1；按实际接的口选 101/102/103/104
+UXRCE_DDS_DOM_ID = 83
+UXRCE_DDS_NS_IDX = -1        # 空命名空间
+```
+
+```bash
+UAL_NAMESPACE= ./scripts/px4_flight.sh start --device /dev/ttyTHS1 --baud 921600
+./scripts/px4_flight.sh status
+```
+
+若接的是 USB 转串口，则把 `--device` 换成 `/dev/ttyUSB0`。
+如果确认接线和波特率都正确但数据异常，JetPack 6.2.2 有已知 UART DMA 问题，
+可先用 USB-TTL 交叉验证，或查 NVIDIA 论坛的 DMA/设备树修复。
+
+
 ### 命名空间
 
 仓库默认命名空间是 `ual_sim`，因此 PX4 应以 `-n ual_sim` 启动 uXRCE-DDS 客户端。
