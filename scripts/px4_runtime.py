@@ -154,10 +154,14 @@ def print_lan_urls(port, host=None):
         interfaces = json.loads(subprocess.check_output(
             ["ip", "-j", "-4", "address", "show", "up"], text=True, timeout=2))
         for interface in interfaces:
-            if not (Path("/sys/class/net") / interface["ifname"] / "device").exists():
+            ifname = interface.get("ifname")
+            if not ifname:
+                # Some iproute2 versions emit an empty object for a stale link.
+                continue
+            if not (Path("/sys/class/net") / ifname / "device").exists():
                 continue
             for address in interface.get("addr_info", []):
-                if address.get("scope") == "global":
+                if address.get("scope") == "global" and address.get("local"):
                     print(f'手机同 Wi-Fi 访问：http://{address["local"]}:{port}')
-    except (OSError, ValueError, subprocess.SubprocessError):
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         pass
