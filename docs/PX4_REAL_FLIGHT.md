@@ -27,6 +27,7 @@
   Orin NX 的 40-pin UART 常见节点是 `/dev/ttyTHS1` / `/dev/ttyTHS2`，USB 转串口通常是
   `/dev/ttyUSB0`。接 UART 时要确认 pinmux 已启用、该口没有同时用作调试控制台；
   不确定时先用 USB 转串口并在启动时显式传 `--device`。当前仓库不会自动修改 UART 配置。
+  当前用户还必须在 `dialout` 组；`setup_px4_flight.sh` 会尝试加入，加入后需重新登录或重连 SSH。
 - **PX4 uXRCE-DDS 客户端启用**。PX4 的 `UXRCE_DDS_CFG` 指向该 TELEM 口后，
   上电会自动启动 `uxrce_dds_client`；把 `UXRCE_DDS_DOM_ID` 设为机载域 83，
   否则 PX4 默认域 0，机载端看不到 `/fmu/...` 话题。

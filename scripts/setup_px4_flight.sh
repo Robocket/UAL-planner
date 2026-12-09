@@ -30,6 +30,10 @@ fi
 
 echo '安装 DDS Agent 编译依赖…'
 sudo -E apt-get update
+if ! id -nG "$USER" | tr ' ' '\n' | grep -qx dialout; then
+  sudo -E usermod -aG dialout "$USER"
+  echo "已将 $USER 加入 dialout；重新登录或重连 SSH 后串口权限生效。"
+fi
 sudo -E apt-get install --no-remove --no-install-recommends -y \
   build-essential cmake git python3-colcon-common-extensions \
   libasio-dev libtinyxml2-dev libspdlog-dev libxml2-utils python3-aiohttp

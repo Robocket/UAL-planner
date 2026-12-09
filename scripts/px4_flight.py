@@ -53,6 +53,9 @@ def launch(device, baud, udp):
             device = candidates[0]
         if not Path(device).exists():
             raise RuntimeError(f"串口不存在：{device}")
+        if not os.access(device, os.R_OK | os.W_OK):
+            raise RuntimeError(
+                f"串口 {device} 无读写权限；把当前用户加入 dialout 并重新登录/重连 SSH")
         agent_command = [str(AGENT), "serial", "--dev", device, "--baudrate", str(baud)]
         endpoint = f"{device} @ {baud}"
 
