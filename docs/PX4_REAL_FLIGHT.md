@@ -23,8 +23,12 @@
   飞控固件其他版本需要改 [setup_px4_flight.sh](../scripts/setup_px4_flight.sh) 中的固定提交。
 - **飞控串口接到机载电脑**。典型是 PX4 的 TELEM 口接 Orin 的 UART/USB 转串口；
   需要知道设备节点（如 `/dev/ttyUSB0`）和波特率（如 921600）。
+  Orin NX 的 40-pin UART 常见节点是 `/dev/ttyTHS1` / `/dev/ttyTHS2`，USB 转串口通常是
+  `/dev/ttyUSB0`。接 UART 时要确认 pinmux 已启用、该口没有同时用作调试控制台；
+  不确定时先用 USB 转串口并在启动时显式传 `--device`。当前仓库不会自动修改 UART 配置。
 - **PX4 uXRCE-DDS 客户端启用**。PX4 的 `UXRCE_DDS_CFG` 指向该 TELEM 口后，
-  上电会自动启动 `uxrce_dds_client`；其 DDS 域应与机载域一致（默认 83）。
+  上电会自动启动 `uxrce_dds_client`；把 `UXRCE_DDS_DOM_ID` 设为机载域 83，
+  否则 PX4 默认域 0，机载端看不到 `/fmu/...` 话题。
 - **QGC 已完成**传感器校准、遥控器/失效保护、电池和 preflight 检查。
   网页只做飞行控制，不做固件刷写、校准或参数配置。
 
@@ -121,3 +125,15 @@ UAL_CONTROL_DISCOVERY_RANGE=SUBNET ./scripts/px4_web.sh start
 - 实际相机/雷达/VINS 的话题、frame、内外参和 `site/*.yaml` 确认开关；
 - `/ship/trajectory` 到 PX4 轨迹执行的闭环；
 - `onboard`/`watchdog` 的 systemd 或开机自启（当前手动启动，避免自动接管飞机）。
+
+## 7. 本机验证记录
+
+2026-12-09 在 Orin NX（aarch64 / Ubuntu 24.04 / L4T 39.2.2）完成：
+
+- 原生 ROS 2 Jazzy、`px4_msgs` release/1.16、Micro-XRCE-DDS-Agent v2.4.3 构建；
+- `px4_flight.sh start --udp` 启动 agent/watchdog/onboard，域 83 自检通过；
+- 地面电脑的 `px4_web.sh` 通过 Wi-Fi 收到 Orin 的 `/ual_sim/control/state`
+  （epoch、`guard_ready=true`、域 84），证明地面—机载控制域可发现；
+- 因 Orin 当时没有飞控串口设备，未读取 PX4 遥测、未解锁、未起飞；
+  真实飞控话题、preflight、Offboard 和返航悬停仍需接上飞控后现场验证。
+
