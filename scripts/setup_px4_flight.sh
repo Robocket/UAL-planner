@@ -2,12 +2,17 @@
 # Prepare the native flight-control stack on the aircraft companion computer.
 #
 # Installs only the pieces the real-aircraft path needs:
-#   ROS 2 Jazzy + px4_msgs + Micro-XRCE-DDS Agent
+#   ROS 2 Jazzy + pymavlink (default), or px4_msgs + DDS Agent (--transport dds)
 # It never builds PX4 SITL or Gazebo.  Run it on the Orin / companion computer
 # with the flight controller connected later; it does not open the serial port.
 set -eo pipefail
 ROOT=$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
+TRANSPORT=${UAL_PX4_TRANSPORT:-mavlink}
+if [[ $# == 2 && $1 == --transport ]]; then TRANSPORT=$2; elif [[ $# != 0 ]]; then
+  echo '用法：setup_px4_flight.sh [--transport mavlink|dds]' >&2; exit 2
+fi
+case "$TRANSPORT" in mavlink|dds) ;; *) echo '不支持的飞控后端' >&2; exit 2 ;; esac
 
 source /etc/os-release
 if [[ "${ID:-}" != ubuntu || "${VERSION_CODENAME:-}" != noble ]]; then
@@ -28,12 +33,23 @@ if [[ ! -f /opt/ros/jazzy/setup.bash ]]; then
   sudo -E bash "$ROOT/scripts/install_jazzy.sh"
 fi
 
-echo '安装 DDS Agent 编译依赖…'
-sudo -E apt-get update
 if ! id -nG "$USER" | tr ' ' '\n' | grep -qx dialout; then
   sudo -E usermod -aG dialout "$USER"
   echo "已将 $USER 加入 dialout；重新登录或重连 SSH 后串口权限生效。"
 fi
+if [[ "$TRANSPORT" == mavlink ]]; then
+  sudo -E apt-get update
+  sudo -E apt-get install --no-remove --no-install-recommends -y \
+    python3-venv python3-pip python3-aiohttp psmisc
+  mkdir -p sim/logs sim/runtime
+  python3 -m venv --system-site-packages sim/venv
+  sim/venv/bin/python -m pip install -r scripts/requirements_px4_flight.txt
+  echo 'USB MAVLink 机载依赖已准备；无需 px4_msgs 或 DDS Agent。'
+  echo '先检查遥测：./scripts/px4_flight.sh start --read-only'
+  exit 0
+fi
+echo '安装 DDS Agent 编译依赖…'
+sudo -E apt-get update
 sudo -E apt-get install --no-remove --no-install-recommends -y \
   build-essential cmake git python3-colcon-common-extensions \
   libasio-dev libtinyxml2-dev libspdlog-dev libxml2-utils python3-aiohttp
@@ -98,4 +114,4 @@ cmake --install sim/build/agent
 echo '机载控制链依赖已就绪：'
 echo "  px4_msgs: $ROOT/sim/ros_ws/install/setup.bash"
 echo "  agent:    $ROOT/sim/install/agent/bin/MicroXRCEAgent"
-echo '下一步：接好飞控串口，运行 ./scripts/px4_flight.sh start --device <串口> --baud <波特率>'
+echo '下一步：接好 TELEM 串口，运行 ./scripts/px4_flight.sh start --transport dds --device <串口> --baud <波特率>'

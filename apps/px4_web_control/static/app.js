@@ -11,7 +11,7 @@ const keys = new Set(),
   keyboardKeys = new Set(),
   pointerKeys = new Map();
 let activeView = "flight", menuOpen = false;
-const viewNames = { flight: "飞行控制", waypoint: "目标位置", telemetry: "飞行状态", activity: "指令记录" };
+const viewNames = { flight: "飞行控制", rc: "虚拟遥控器", waypoint: "目标位置", telemetry: "飞行状态", activity: "指令记录" };
 const drawerMode = () => matchMedia("(max-width: 760px)").matches &&
   !matchMedia("(orientation: landscape) and (max-height: 560px)").matches;
 let lastLog = -1,
@@ -63,7 +63,7 @@ function connect() {
       state = data.state;
       owner = data.owner;
       lastStateAt = performance.now();
-      if (autoClaim && state.connected && state.challenge) {
+      if (autoClaim && (state.connected || state.bridge?.link_connected) && state.challenge) {
         autoClaim = false;
         send({ type: "claim" });
       }
@@ -85,6 +85,8 @@ const live = () =>
   !!state?.connected;
 const canMove = () =>
   live() &&
+  !state?.bridge?.read_only &&
+  !state?.virtual_rc?.active &&
   owner &&
   state.armed &&
   state.nav === 14 &&
@@ -93,6 +95,7 @@ const canMove = () =>
 const canManual = () => canMove() && activeView === "flight" && !menuOpen && !document.hidden;
 function setMenu(open, restoreFocus = true) {
   release();
+  if (open) window.releaseVirtualRC?.();
   menuOpen = open && drawerMode();
   $("sidebar").classList.toggle("open", menuOpen);
   $("menuBackdrop").hidden = !menuOpen;
@@ -113,6 +116,7 @@ function setMenu(open, restoreFocus = true) {
 function selectView(name) {
   if (!Object.hasOwn(viewNames, name)) name = "flight";
   release();
+  if (activeView !== name) window.releaseVirtualRC?.();
   activeView = name;
   document.querySelectorAll(".page-view").forEach((view) => {
     view.hidden = view.id !== `view-${name}`;
@@ -156,24 +160,33 @@ window.addEventListener("resize", () => {
 });
 function render() {
   const connected = live();
-  renderPower(connected);
-  $("connection").textContent = connected ? "PX4 已连接" : "等待连接";
-  $("connectionDot").className = connected ? "dot teal" : "dot";
-  $("connectionDetail").textContent = connected
+  const linked = connected || (socket?.readyState === WebSocket.OPEN &&
+    performance.now() - lastStateAt < 1500 && !!state?.bridge?.link_connected);
+  const readOnly = !!state?.bridge?.read_only;
+  renderPower(linked);
+  $("connection").textContent = linked ? "PX4 已连接" : "等待连接";
+  $("connectionDot").className = linked ? "dot teal" : "dot";
+  $("connectionDetail").textContent = linked && readOnly
+    ? "只读遥测 · 飞行指令已禁用"
+    : linked && !connected ? "等待有效定位 · 移动暂不可用" : connected
     ? owner
       ? "当前页面拥有控制权"
       : "观察模式 · 只读"
     : "飞控遥测未就绪或已中断";
   $("takeoff").disabled = !(
     connected &&
+    !readOnly &&
     owner &&
     state.ready &&
     ["idle", "error"].includes(state.operation)
   );
-  $("hold").disabled = !canMove();
+  const virtual = !!state?.virtual_rc?.active;
+  $("hold").textContent = virtual ? "摇杆回中" : "悬停";
+  $("hold").disabled = virtual ? !(linked && owner && !readOnly && state.armed) : !canMove();
   $("goto").disabled = !canMove();
   $("land").disabled = !(
     owner &&
+    !readOnly &&
     state?.armed &&
     socket?.readyState === WebSocket.OPEN
   );
@@ -183,6 +196,7 @@ function render() {
   $("resume").hidden = !state?.emergency?.active;
   $("resume").disabled = !(
     connected &&
+    !readOnly &&
     owner &&
     ["holding", "failed_hold"].includes(state?.emergency?.stage)
   );
@@ -191,14 +205,14 @@ function render() {
     button.classList.toggle("pressed", keys.has(button.dataset.key));
   });
   if (!canManual() && keys.size) release();
-  $("armed").textContent = connected
+  $("armed").textContent = linked
     ? state.armed
       ? "已解锁"
       : "未解锁"
     : "状态未知";
-  $("armed").className = "pill" + (connected && state.armed ? " flying" : "");
-  $("mode").textContent = connected ? state.mode : "—";
-  $("operation").textContent = !connected
+  $("armed").className = "pill" + (linked && state.armed ? " flying" : "");
+  $("mode").textContent = linked ? state.mode : "—";
+  $("operation").textContent = linked && readOnly ? "只读遥测，飞行控制已禁用" : !connected
     ? "等待飞控就绪"
     : state.guard_ready === false && !state.armed
       ? "等待机载链路监测节点就绪"
@@ -207,6 +221,11 @@ function render() {
       : state.operation === "idle"
         ? "等待 PX4 起飞前检查通过"
         : operations[state.operation];
+  if (linked && virtual && !readOnly) {
+    $("operation").textContent = state.virtual_rc.landing ? "正在降落" :
+      state.nav !== 1 ? "等待 PX4 定高模式确认" : state.armed ?
+        "定高手动控制 · 水平漂移需修正" : "定高遥控待机 · 尚未解锁";
+  }
   $("height").textContent = connected
     ? Math.max(0, state.height).toFixed(2)
     : "—";
@@ -257,6 +276,13 @@ function render() {
     }
   }
   drawMap();
+  if ($('runtimeBadge')) {
+    const real = state?.bridge?.transport === 'mavlink';
+    $('runtimeBadge').textContent = real ? '实机' : '仿真 / DDS';
+    $('runtimeLabel').textContent = real ? '机载工作空间' : '仿真工作空间';
+    $('runtimeFooter').textContent = real ? 'UAL · PX4 · USB MAVLink' : 'UAL · PX4 · DDS';
+  }
+  window.renderVirtualRC?.();
 }
 function renderPower(connected) {
   const power = connected ? state?.power : null;
@@ -315,7 +341,10 @@ $("takeoff").onclick = () => {
 };
 $("hold").onclick = () => {
   release();
-  command("hold");
+  if (state?.virtual_rc?.active) {
+    window.releaseVirtualRC?.();
+    command('rc_center');
+  } else command("hold");
 };
 $("land").onclick = () => {
   release();

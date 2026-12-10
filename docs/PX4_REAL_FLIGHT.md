@@ -1,43 +1,160 @@
 # PX4 实机机载控制链
 
-网页控制台在**地面**运行；实机飞行还需要**机载电脑**上的 DDS Agent、`watchdog` 和
-`onboard`。三条链路都在同一个工作区里，但生命周期独立：
+实机默认使用 **USB-C + MAVLink**。将飞控的 USB-C 接到 Orin 的 USB Host 接口；
+网页网关、机载执行器和独立 watchdog 继续使用已有接口：
 
 ```text
-浏览器 ↔ 网页网关（地面，ROS 域 84）
-             │  /ual_sim/control/request
-             ▼
-        onboard（机载，域 84/83）
-             │  /ual_sim/fmu/in/*
-             ▼
-        MicroXRCEAgent ↔ PX4（域 83）↔ 飞机
-             ▲
-        watchdog（机载，域 83）
+浏览器 ↔ 网页网关（ROS 域 84）
+                  │ /ual_sim/control/request
+                  ▼
+           onboard（Orin，域 84/83）
+                  │ pymavlink / USB CDC 串口
+                  ▼
+                 PX4
+           watchdog（Orin，域 83）
 ```
 
-本页只覆盖机载控制链。PX4 固件、QGC 校准、遥控器和失效保护仍需按飞控厂商流程完成。
+MAVLink 后端不依赖 `px4_msgs` 或 MicroXRCEAgent，不发布 `/fmu/*`。
+原 DDS 后端和仿真仍可显式使用；实机默认后端改动不影响 ROS 控制请求、机载应急服务或规划算法。
 
-## 1. 前提
+## 安装与连接
 
-- **PX4 版本与 px4_msgs 匹配**。实机控制链默认 `px4_msgs` release/1.17，对应 PX4 v1.17.x；
-  本次连接的 Auterion PX4 FMU v6C.x 报告固件 1.17.0。飞控固件其他版本时，用
-  `PX4_MSGS_REF` / `PX4_MSGS_COMMIT` 覆盖 [setup_px4_flight.sh](../scripts/setup_px4_flight.sh) 的默认提交。
-- **飞控串口接到机载电脑**。典型是 PX4 的 TELEM 口接 Orin 的 UART/USB 转串口；
-  需要知道设备节点（如 `/dev/ttyUSB0`）和波特率（如 921600）。
-  Orin NX 的 40-pin UART 常见节点是 `/dev/ttyTHS1` / `/dev/ttyTHS2`，USB 转串口通常是
-  `/dev/ttyUSB0`。接 UART 时要确认 pinmux 已启用、该口没有同时用作调试控制台；
-  不确定时先用 USB 转串口并在启动时显式传 `--device`。当前仓库不会自动修改 UART 配置。
-  当前用户还必须在 `dialout` 组；`setup_px4_flight.sh` 会尝试加入，加入后需重新登录或重连 SSH。
+```bash
+cd ~/DDD/UAL-live-workspace
+./scripts/setup_px4_flight.sh
+ls -l /dev/serial/by-id/
+./scripts/px4_flight.sh start --read-only
+./scripts/px4_flight.sh status
+```
 
-> **USB-C 不能作为 uXRCE-DDS 端口。** PX4 把 USB-C 固定为 MAVLink（QGC）口，
-> `UXRCE_DDS_CFG` 的可选值只有 TELEM 1–4、GPS 1–3、RC、Wifi、EXT2 和 Ethernet，
-> 没有 USB。保留 USB-C 给 QGC，另用 TELEM 口 + USB 转串口（或 Orin UART）跑 DDS。
+安装脚本默认准备 ROS 2 Jazzy、系统 aiohttp 和 `sim/venv/` 中固定版本的 pymavlink/pyserial，
+不安装 Gazebo 或 PX4 SITL。`sim/` 在此也存放原生机载依赖、进程记录及日志，仍由 Git 忽略。
+用户须属于 `dialout`；新加入后重新连接 SSH。串口由一个 onboard 进程独占。
 
-- **PX4 uXRCE-DDS 客户端启用**。PX4 的 `UXRCE_DDS_CFG` 指向该 TELEM 口后，
-  上电会自动启动 `uxrce_dds_client`；把 `UXRCE_DDS_DOM_ID` 设为机载域 83，
-  否则 PX4 默认域 0，机载端看不到 `/fmu/...` 话题。
-- **QGC 已完成**传感器校准、遥控器/失效保护、电池和 preflight 检查。
-  网页只做飞行控制，不做固件刷写、校准或参数配置。
+当前飞控设备是 `/dev/serial/by-id/usb-Auterion_PX4_FMU_v6C.x_0-if00`，对应 `/dev/ttyACM0`。
+默认优先选择唯一的 PX4 by-id 路径，避免重新插拔后 ttyACM 编号变化。也可显式指定：
+
+```bash
+./scripts/px4_flight.sh start --read-only \
+  --device /dev/serial/by-id/usb-Auterion_PX4_FMU_v6C.x_0-if00
+```
+
+USB CDC 不走 TELEM 排针，不需要三根 UART 线；默认保留串口 API 的 `--baud 921600`，
+USB 的实际传输速率不由该值决定。飞控 USB 默认是 MAVLink，不需要启用 `UXRCE_DDS_CFG`。
+不要把该 USB 串口交给 DDS Agent，也不要同时让 QGC 或其他程序打开同一串口。
+官方说明：[PX4 串口配置](https://docs.px4.io/main/en/peripherals/serial_configuration)。
+
+`--read-only` 允许伴随机心跳和遥测频率请求，禁止模式切换、解锁、位置设定点及降落指令。
+网页可以查看状态，飞行操作会被机载端拒绝。切到正常控制模式需要显式停止并重新启动：
+
+```bash
+./scripts/px4_flight.sh stop
+./scripts/px4_flight.sh start
+```
+
+普通 `start` 也不会自动解锁或起飞，仍由既有控制器处理明确的网页请求。
+默认手动启动，没有注册开机服务。
+
+## 遥测、控制与应急
+
+- `HEARTBEAT`：PX4 身份、解锁状态和飞行模式；只绑定首次识别的 PX4 autopilot。
+- `LOCAL_POSITION_NED`、`ATTITUDE`、`ESTIMATOR_STATUS`：米制 NED 位置、航向和定位有效性。
+- `ODOMETRY`：监测定位 reset_counter；没有新鲜数据时不允许位置控制。
+- `EXTENDED_SYS_STATE`、`SYS_STATUS`：着陆状态及 PX4 PREARM_CHECK 健康标志。
+- `BATTERY_STATUS`、`ATTITUDE_TARGET`：电池、电流、累计耗电和归一化推力指令；
+  未提供或过期的值保持未知，不用电机 PWM 冒充推力。
+- `COMMAND_LONG` / `COMMAND_ACK`：沿用现有模式切换、解锁和降落状态机；
+  `SET_POSITION_TARGET_LOCAL_NED` 以 20 Hz 发送位置与 yaw，忽略速度、加速度和 yaw-rate。
+
+`status` 会区分 USB 心跳已连接（`bridge.link_connected`）与位置控制所需遥测全部有效
+（`connected`）。无 GPS/VINS 时可以收到心跳和电池，但位置控制仍不可用；不能把位置消息
+里有限的数字直接当成有效定位。网页能显示连接状态和只读状态，移动按钮保持禁用。
+
+USB 断开后立即使定位失效，自动重试打开原 by-id 路径。重连或检测到定位重置时，旧起飞
+原点作废。MAVLink ODOMETRY 只有重置计数、没有 DDS 的重置位移，因此不会猜测如何平移旧
+原点；在已建立起飞原点且已解锁的情况下，复用现有应急降落动作，停止旧位置设定点。
+USB 完全中断时无法向飞控发送降落命令，最终仍需 PX4 自身的 Offboard 失联处置。
+
+机载 `watchdog` 继续独立监测网页发布进程，复用本次起飞点上方返航悬停动作。
+手机浏览器断开只释放页面控制权；机载应急不由手机或网页直接发布。
+
+## 地面网页
+
+```bash
+UAL_CONTROL_DISCOVERY_RANGE=SUBNET ./scripts/px4_web.sh start
+```
+
+网页可在地面电脑或 Orin 上运行。浏览器访问运行网关设备的 `http://设备IP:8765`。
+两端的控制域（默认 84）、命名空间（默认 `ual_sim`）须一致；域 83 保留在飞机本机。
+MAVLink 不使用 PX4 DDS 命名空间，`UAL_NAMESPACE` 此时只影响 ROS 控制/应急话题。
+
+## 虚拟遥控器页面（不依赖水平定位）
+
+侧边栏新增“虚拟遥控器”，直接地址 `http://Orin的IP:8765/#rc`。
+左摇杆控制升降/转向，右摇杆控制前后/左右倾斜；双指可同时操作。
+松手回中，定高模式保持高度，水平漂移需要操作者修正；这不是定点悬停。
+本页面只支持 MAVLink 后端，与原位置控制互斥。
+
+一次性配置步骤（Orin 的 SSH 终端，飞机落地且未解锁）：
+
+```bash
+cd ~/DDD/UAL-live-workspace
+./scripts/px4_flight.sh stop
+# 不带 --apply 时只读取并展示修改计划：
+./scripts/px4_flight.sh configure-rc
+# 显式应用并读回校验，无解锁/起飞/重启：
+./scripts/px4_flight.sh configure-rc --apply
+./scripts/px4_flight.sh start
+# 网页尚未运行时：
+UAL_CONTROL_DISCOVERY_RANGE=SUBNET ./scripts/px4_web.sh start
+```
+
+配置命令只设置以下虚拟遥控器配置；不会关闭姿态、传感器、电池等起飞检查：
+
+| 参数 | 值 | 用途 |
+|---|---|---|
+| COM_RC_IN_MODE | 1 | 允许 MAVLink 虚拟摇杆 |
+| NAV_RCL_ACT | 3 | 手动输入失联时降落 |
+| COM_RC_LOSS_T | 0.5 | 飞控识别手动输入丢失的超时 |
+| COM_FAIL_ACT_T | 0 | 失联后不等待返航/悬停阶段 |
+| COM_RCL_EXCEPT | 0 | 不豁免手动输入失联检测 |
+
+配置会改变飞控持久参数。检查命令先展示当前值，`--apply` 明确写入且每项读回核验。
+选择接回实体遥控器或其他输入方案时，应按实际输入源重新配置。
+依据：[PX4 手动输入](https://docs.px4.io/main/en/config/manual_control)、
+[PX4 1.17 参数表](https://docs.px4.io/v1.17/en/advanced_config/parameter_reference)。
+
+网页操作：
+
+1. 取得页面控制权，选择“虚拟遥控器”。
+2. 点击“启用定高遥控”：发送中位/低油门输入并请求定高模式，等待 PX4 反馈。
+3. 起飞检查通过后，“按住 1.5 秒解锁”可用。解锁前后均保持低油门，直到主动上推左杆。
+4. 上推左杆升高，松手回中保持高度；右杆修正水平漂移。界面百分比为输入杆量，不是油门功率。当前前后/左右、升降、转向分别缩放为 35%、50%、40% 的最大杆量；这不保证固定飞行速度。
+5. 点击“降落”或手动下降；只有新鲜着陆状态确认落地，才允许“落地后锁定”。没有强制空中锁定。
+6. 未解锁时可“停用”；飞行中切换到其他页面只回中，不停用机载手动输入流。
+
+机载以 20 Hz 发送 MANUAL_CONTROL。浏览器输入过期 0.35 秒后回中；网页进程仍存活时，
+手机失焦/切页/断开不触发返航或降落。独立 watchdog 检测当前网页发布进程失联后发出通用
+降落请求；应急动作与检测继续分离。USB 或机载进程完全失效时由 PX4 手动输入失联降落兜底。
+只读模式下，启用、解锁、摇杆、降落、锁定全部禁用，参数读取仍可进行。
+
+本次页面、协议和状态机检查在忽略目录 `sim/runtime/` / `sim/logs/` 保存。
+协议集成使用独立 ROS 域 176/177 和 `/dev/pts/*` 假飞控，验证无水平定位下的模式切换、
+解锁反馈、双轴输入、超时回中及网页发布进程断联降落。真实飞控只读取状态和参数，未解锁。
+这些检查不等于已完成真实定高飞行、降落或 USB 拔插验收。
+
+## 可选：保留 UART + DDS 后端
+
+只有使用 TELEM UART、并准备启用 PX4 uXRCE-DDS 时才选择这一分支：
+
+```bash
+./scripts/setup_px4_flight.sh --transport dds
+./scripts/px4_flight.sh start --transport dds --device /dev/ttyTHS1 --baud 921600
+# 无飞控进程自检：
+./scripts/px4_flight.sh start --udp
+```
+
+此后端仍使用与 PX4 固件匹配的 `px4_msgs`（当前固定 release/1.17）和 DDS Agent。
 
 ### 没有 USB 转串口时：直接接 Orin 40-pin UART
 
@@ -72,7 +189,7 @@ UXRCE_DDS_NS_IDX = -1        # 空命名空间
 ```
 
 ```bash
-UAL_NAMESPACE= ./scripts/px4_flight.sh start --device /dev/ttyTHS1 --baud 921600
+UAL_NAMESPACE= ./scripts/px4_flight.sh start --transport dds --device /dev/ttyTHS1 --baud 921600
 ./scripts/px4_flight.sh status
 ```
 
@@ -103,90 +220,12 @@ export UAL_NAMESPACE=
 
 脚本会保留显式空值；当前代码会使用 PX4 默认的 `/fmu/...` 和 `/control/...`，不会产生双斜杠。
 
-## 2. 安装
+## 验证与待完成项
 
-在机载电脑（Orin）执行一次：
+2026-12-09 已在 Orin NX 上验证 USB MAVLink 后端：固定 by-id 设备、真实 PX4 心跳、
+本地位置、姿态、估计器、ODOMETRY 重置计数、着陆状态和电池等消息可接收。
+只读模式没有发送飞行命令或位置设定点。协议、进程管理、网页、控制器与应急回归测试见
+`sim/logs/usb-mavlink-tests.log`；现场检查记录见 `sim/runtime/usb-mavlink-validation.json`。
 
-```bash
-cd ~/DDD/UAL-live-workspace
-./scripts/setup_px4_flight.sh
-```
-
-脚本会：
-
-- 在缺少 ROS 2 Jazzy 时调用 [install_jazzy.sh](../scripts/install_jazzy.sh)；
-- 安装 DDS Agent 编译依赖；
-- 克隆并编译 `px4_msgs` release/1.17（可用 `PX4_MSGS_REF` / `PX4_MSGS_COMMIT` 覆盖）；
-- 编译并安装 `Micro-XRCE-DDS-Agent` v2.4.3 到 `sim/install/agent/`。
-
-不会安装 PX4 SITL、Gazebo 或 RViz 桌面，也不会打开串口或启动飞控。
-
-## 3. 启动机载链
-
-```bash
-# 自动选择唯一的 /dev/serial/by-id 设备
-./scripts/px4_flight.sh start --baud 921600
-
-# 设备不唯一时显式指定
-./scripts/px4_flight.sh start --device /dev/serial/by-id/usb-... --baud 921600
-
-./scripts/px4_flight.sh status
-./scripts/px4_flight.sh stop
-```
-
-`status` 在机载域 83 上检查：
-
-- `agent`、`watchdog`、`onboard` 是否还活着；
-- `/ual_sim/safety/status` 的 `connected`、`armed`、`ready`；
-- `/ual_sim/fmu/out/vehicle_local_position` 与 `vehicle_status` 的发布者数量。
-
-进程日志在 `sim/logs/{agent,watchdog,onboard}.log`。
-没有飞控时可用 `--udp` 做进程级自检，但不会出现 PX4 话题：
-
-```bash
-./scripts/px4_flight.sh start --udp
-```
-
-## 4. 地面网页
-
-网页与机载链分开管理。地面电脑执行：
-
-```bash
-UAL_CONTROL_DISCOVERY_RANGE=SUBNET ./scripts/px4_web.sh start
-# 浏览器打开 http://127.0.0.1:8765
-```
-
-两端必须一致：`UAL_CONTROL_DOMAIN_ID`（默认 84）、`UAL_NAMESPACE`、Wi-Fi 互通。
-网页显示“已连接”只代表收到了机载执行器的状态；还要看 `ready` 和 PX4 preflight。
-
-## 5. 安全边界
-
-- `watchdog` 和 `onboard` 必须在**飞机同侧**。放在地面电脑时，Wi-Fi 中断后本地返航悬停无法执行。
-- 飞行中停止网页网关等于地面发布进程退出，机载端约 2 秒后触发返航悬停；
-  正常流程先在网页降落，确认落地锁定电机，再停止网页和机载链。
-- 当前飞行控制接口只有起飞、目标点、按住移动、悬停、降落和应急接管，
-  **没有把 EGO `/ship/trajectory` 接入 PX4**；也没有接入 VINS/世界系 TF。
-- 实飞前先在拆桨状态确认 `ready`、Offboard 切换、解锁 ACK 和串口/DDS 话题；
-  再做低空或系留测试。网页不是 QGC 的替代品。
-
-## 6. 仍未完成
-
-- 实际相机/雷达/VINS 的话题、frame、内外参和 `site/*.yaml` 确认开关；
-- `/ship/trajectory` 到 PX4 轨迹执行的闭环；
-- `onboard`/`watchdog` 的 systemd 或开机自启（当前手动启动，避免自动接管飞机）。
-
-## 7. 本机验证记录
-
-2026-12-09 在 Orin NX（aarch64 / Ubuntu 24.04 / L4T 39.2.2）完成：
-
-- 原生 ROS 2 Jazzy、`px4_msgs` release/1.17、Micro-XRCE-DDS-Agent v2.4.3 构建；
-- 飞控通过 USB 接入 Orin：`/dev/ttyACM0`，Auterion PX4 FMU v6C.x，MAVLink 心跳正常，
-  固件报告 1.17.0；`szxq` 已加入 `dialout` 组；
-- 飞控当前 `UXRCE_DDS_CFG=0`、`UXRCE_DDS_DOM_ID=0`，即 uXRCE-DDS 尚未启用，
-  因此还没有 `/fmu/...` 话题；需要先在 QGC 选择 TELEM 口并重启飞控；
-- `px4_flight.sh start --udp` 启动 agent/watchdog/onboard，域 83 自检通过；
-- 地面电脑的 `px4_web.sh` 通过 Wi-Fi 收到 Orin 的 `/ual_sim/control/state`
-  （epoch、`guard_ready=true`、域 84），证明地面—机载控制域可发现；
-- 未读取 PX4 遥测、未解锁、未起飞。真实飞控话题、preflight、Offboard 和返航悬停
-  仍需启用 uXRCE-DDS 并接好 TELEM 线后现场验证。
-
+当前尚未验收真实飞行、Offboard 切换/解锁、USB 拔插和空中应急。
+相机/雷达/VINS 标定、向 PX4 注入 VINS 里程计、EGO 轨迹执行闭环仍为独立待办。

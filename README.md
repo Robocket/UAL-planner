@@ -217,13 +217,13 @@ Python/TorchAO 回退使用原有 `src/Instance_Seg/requirements.txt`。
 应用源码位于 `apps/px4_web_control/`。操作、接口、断联策略及测试见
 [PX4 网页仿真说明](docs/PX4_WEB_SIM.md)。
 
-实机侧另有机载控制链：Orin 上运行 DDS Agent、`watchdog` 和 `onboard`，
+实机侧另有机载控制链：Orin 上运行 USB-C MAVLink `onboard` 和独立 `watchdog`，
 地面网页仍用 `px4_web.sh`。首次准备和启动方式见
 [PX4 实机机载控制链](docs/PX4_REAL_FLIGHT.md)：
 
 ```bash
-./scripts/setup_px4_flight.sh       # 仅装 ROS 2、px4_msgs、DDS Agent，不装 Gazebo
-./scripts/px4_flight.sh start       # 启动 Agent / watchdog / onboard
+./scripts/setup_px4_flight.sh       # ROS 2 + pymavlink，不装 Gazebo
+./scripts/px4_flight.sh start --read-only  # 先查看 USB MAVLink 遥测，飞行指令禁用
 ./scripts/px4_flight.sh status
 ```
 

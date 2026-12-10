@@ -20,7 +20,9 @@ class LinkWatchdog:
         now = self.clock()
         # If the onboard executor itself is unavailable, PX4's own failsafe is
         # responsible. Do not use old state to invent another offboard publisher.
-        if not s or now - self.received_at > 1 or not s.get("connected"):
+        virtual = bool(s and s.get('virtual_rc', {}).get('active'))
+        connected = bool(s and (s.get('bridge', {}).get('link_connected') if virtual else s.get('connected')))
+        if not s or now - self.received_at > 1 or not connected:
             return
         if not s["armed"] or s["operation"] == "landing":
             self.event_id = None
@@ -35,5 +37,5 @@ class LinkWatchdog:
             self.event_id = uuid.uuid4().hex
         if now - self.emitted_at >= 0.5:
             self.emitted_at = now
-            self.emit({"action": "return_home_hold", "id": self.event_id,
+            self.emit({"action": "land" if virtual else "return_home_hold", "id": self.event_id,
                        "source": "control_link_watchdog", "reason": "机载端超过 2 秒未收到当前地面发布进程的有效心跳或指令"})

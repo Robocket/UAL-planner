@@ -52,8 +52,14 @@ class RemoteControl(Node):
 
     def state(self):
         state = dict(self.latest)
-        if time.monotonic() - self.received_at > 1.0:
+        fresh = time.monotonic() - self.received_at <= 1.0
+        # Executor liveness is independent of PX4 position validity. A virtual
+        # transmitter can operate without a horizontal position estimate.
+        state['aircraft_connected'] = fresh
+        if not fresh:
             state.update(connected=False, ready=False, streaming=False)
+            if "bridge" in state:
+                state["bridge"] = {**state["bridge"], "link_connected": False}
         state["topics"] = self.topics
         state["domain"] = os.environ.get("ROS_DOMAIN_ID", "84")
         return state

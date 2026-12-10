@@ -9,6 +9,7 @@
     <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/static/styles.css" />
     <script defer src="/static/app.js"></script>
+    <script defer src="/static/virtual_rc.js"></script>
   </head>
   <body>
     <svg class="icon-definitions" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -31,15 +32,16 @@
       <span class="nav-caption">工作空间</span>
       <nav aria-label="功能选择">
         <button data-view="flight" aria-controls="view-flight" aria-current="page" title="飞行控制"><svg class="icon"><use href="#icon-flight"/></svg><span>飞行控制</span></button>
+        <button data-view="rc" aria-controls="view-rc" title="虚拟遥控器"><svg class="icon"><use href="#icon-flight"/></svg><span>虚拟遥控器</span></button>
         <button data-view="waypoint" aria-controls="view-waypoint" title="目标位置"><svg class="icon"><use href="#icon-route"/></svg><span>目标位置</span></button>
         <button data-view="telemetry" aria-controls="view-telemetry" title="飞行状态"><svg class="icon"><use href="#icon-status"/></svg><span>飞行状态</span></button>
         <button data-view="activity" aria-controls="view-activity" title="指令记录"><svg class="icon"><use href="#icon-log"/></svg><span>指令记录</span></button>
       </nav>
-      <div class="sidebar-footer"><span class="sim-icon">S</span><div><strong>仿真工作空间</strong><small>PX4 · x500</small></div></div>
+      <div class="sidebar-footer"><span class="sim-icon">S</span><div><strong id="runtimeLabel">工作空间</strong><small>PX4</small></div></div>
     </aside>
     <main id="main">
       <header class="app-header">
-        <div class="page-heading"><button id="menuToggle" class="icon-button" aria-label="打开功能菜单" aria-controls="sidebar" aria-expanded="false"><svg class="icon"><use href="#icon-menu"/></svg></button><div><div class="eyebrow">UAL / FLIGHT LAB</div><h1 id="pageTitle">飞行控制</h1></div><span class="badge">仿真</span></div>
+        <div class="page-heading"><button id="menuToggle" class="icon-button" aria-label="打开功能菜单" aria-controls="sidebar" aria-expanded="false"><svg class="icon"><use href="#icon-menu"/></svg></button><div><div class="eyebrow">UAL / FLIGHT LAB</div><h1 id="pageTitle">飞行控制</h1></div><span class="badge" id="runtimeBadge">连接中</span></div>
         <div class="connection"><span id="connectionDot" class="dot"></span><div><strong id="connection">连接中</strong><small id="connectionDetail">正在连接本机控制服务</small></div></div>
       </header>
       <div class="flight-status-bar">
@@ -88,6 +90,23 @@
         <div class="console-footnote"><span>手机断开不返航，电脑继续执行已接收任务。</span><span class="keyboard-hint">空格键悬停</span></div>
       </section>
 
+      <section id="view-rc" class="page-view" aria-labelledby="pageTitle" hidden>
+        <div class="console-heading"><div><h2>定高虚拟遥控器</h2><p>双摇杆手动飞行，无需水平定位；松手回中，水平漂移需手动修正。</p></div><span class="orientation-hint">支持双指同时操作</span></div>
+        <div class="rc-status panel"><div><strong id="rcStatus">等待机载连接</strong><p id="rcIssues">等待定高模式与飞控配置检查。</p></div><div class="rc-actions"><button id="rcEnable" class="primary" disabled>启用定高遥控</button><button id="rcDisable" class="secondary" disabled>停用</button></div></div>
+        <div class="rc-console panel">
+          <div class="rc-stick-column"><h3>升降 / 转向</h3><p>上推升高 · 下拉下降</p>
+            <div id="rcLeft" class="rc-stick" role="group" aria-label="升降和转向摇杆"><span class="rc-axis-v"></span><span class="rc-axis-h"></span><span class="rc-top">升</span><span class="rc-bottom">降</span><span class="rc-left">左转</span><span class="rc-right">右转</span><span class="rc-knob"></span></div>
+            <small>升降 <output id="rcUp">0</output>% · 转向 <output id="rcYaw">0</output>%</small>
+          </div>
+          <div class="rc-middle"><span class="badge">ALTITUDE</span><h3 id="rcMode">等待定高模式</h3><p id="rcInstruction">启用后，按住解锁；再上推左摇杆起飞。</p><button id="rcArm" class="primary" disabled>按住 1.5 秒解锁</button><button id="rcCenter" class="secondary" disabled>摇杆回中 / 定高</button><button id="rcLand" class="land" disabled>降落</button><button id="rcDisarm" class="secondary" disabled>落地后锁定</button><div class="rc-power">推力指令 <strong data-power-field="throttle_percent">—</strong>%<br/>剩余电量 <strong data-power-field="remaining_percent">—</strong>%</div></div>
+          <div class="rc-stick-column"><h3>前后 / 左右</h3><p>方向相对机头</p>
+            <div id="rcRight" class="rc-stick" role="group" aria-label="前后和左右摇杆"><span class="rc-axis-v"></span><span class="rc-axis-h"></span><span class="rc-top">前</span><span class="rc-bottom">后</span><span class="rc-left">左</span><span class="rc-right">右</span><span class="rc-knob"></span></div>
+            <small>前后 <output id="rcForward">0</output>% · 左右 <output id="rcRightValue">0</output>%</small>
+          </div>
+        </div>
+        <div class="page-note"><p>中位保持高度，不会定点悬停。松手、切页或页面失焦会回中；网页发布进程断联由机载端请求降落。本模式不执行返原点。</p></div>
+      </section>
+
       <section id="view-waypoint" class="page-view" aria-labelledby="pageTitle" hidden>
         <div class="section-intro"><h2>设置目标坐标</h2><p>输入相对本次起飞点的坐标，飞机将飞到目标位置并悬停。</p></div>
         <div class="destination panel"><div class="panel-heading"><h3>目标坐标</h3><span class="map-label">起飞点为原点</span></div><form id="gotoForm"><label>北向 N <span>m</span><input name="north" type="number" min="-20" max="20" step="0.1" value="2" required/><small>正值向北，负值向南</small></label><label>东向 E <span>m</span><input name="east" type="number" min="-20" max="20" step="0.1" value="0" required/><small>正值向东，负值向西</small></label><label>相对高度 <span>m</span><input name="height" type="number" min="0.5" max="10" step="0.5" value="2" required/><small>相对起飞点的高度</small></label><div class="form-actions"><span class="hint">水平半径 20 m · 高度 0.5–10 m</span><button id="goto" class="primary" disabled>前往目标</button></div></form></div>
@@ -117,7 +136,7 @@
         <div class="section-intro"><h2>最近事件</h2><p>最近的飞行事件、指令结果与飞控回执。</p></div><div class="events panel"><ol id="logs"><li class="empty-log">连接后将在这里显示飞行事件与 PX4 回执</li></ol></div>
       </section>
       <div id="toast" role="alert" hidden></div>
-      <footer>PX4 SITL <b>·</b> Gazebo Harmonic <b>·</b> x500</footer>
+      <footer id="runtimeFooter">UAL · PX4</footer>
     </main>
   </body>
 </html>

@@ -15,6 +15,7 @@ class PowerTelemetry:
         self.thrust_at = -math.inf
         self.thrust_percent = None
         self.batteries = {}
+        self.thrust_source = "vehicle_thrust_setpoint"
 
     def thrust(self, xyz):
         # Standard multicopter body FRD thrust is negative Z. This is the
@@ -59,7 +60,7 @@ class PowerTelemetry:
         fields = ('id', 'remaining_percent', 'voltage_v', 'current_a', 'power_w', 'discharged_mah', 'warning')
         return {
             "throttle_percent": thrust,
-            "throttle_source": "disarmed" if connected and not armed else "vehicle_thrust_setpoint",
+            "throttle_source": "disarmed" if connected and not armed else self.thrust_source,
             "battery": {"available": selected is not None,
                         **{key: selected[key] if selected else None for key in fields}},
         }

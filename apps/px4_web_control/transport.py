@@ -4,6 +4,7 @@ import time
 from collections import OrderedDict, deque
 
 PUBLIC_ACTIONS = {"takeoff", "land", "hold", "goto", "manual", "resume"}
+PUBLIC_ACTIONS |= {'rc_enable', 'rc_disable', 'rc_arm', 'rc_disarm', 'rc_input', 'rc_center', 'rc_land'}
 
 
 class FreshnessGate:

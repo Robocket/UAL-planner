@@ -57,6 +57,22 @@ def wait_http(host, port, record, timeout=20):
     raise RuntimeError("网页未在 20 秒内就绪，请查看 sim/logs/web.log")
 
 
+def aircraft_connected(state):
+    """Fresh executor state, not the position controller's readiness flag."""
+    return bool(state.get('aircraft_connected', state.get('connected', False)))
+
+
+def connection_summary(state):
+    if not aircraft_connected(state):
+        return '未连接'
+    bridge = state.get('bridge', {})
+    if bridge.get('transport') == 'mavlink':
+        px4 = '已连接' if bridge.get('link_connected') else '未连接'
+        position = '有效' if state.get('connected') else '未就绪'
+        return f'已连接 · PX4 USB：{px4} · 定位：{position}'
+    return '已连接'
+
+
 def start(host, port):
     launched = False
     try:
@@ -85,17 +101,17 @@ def start(host, port):
                 stop_service("web")
         raise
     url = browse_url(host, port)
-    if not state.get("connected") and (owned("sim") or owned("flight")):
+    if not aircraft_connected(state):
         # The gateway answers HTTP before it receives the first state packet.
         deadline = time.monotonic() + 3
-        while time.monotonic() < deadline and not state.get("connected"):
+        while time.monotonic() < deadline and not aircraft_connected(state):
             time.sleep(0.2)
             try:
                 state = fetch_state(host, port)
             except (OSError, ValueError):
                 pass
-    if state.get("connected"):
-        print(f"网页已启动并连接机载 PX4：{url}")
+    if aircraft_connected(state):
+        print(f"网页已启动：{url} · 机载：{connection_summary(state)}")
     elif owned("sim") or owned("flight"):
         print(f"网页已启动：{url}（机载链正在连接；用 ./scripts/px4_web.sh status 确认）")
     else:
@@ -109,7 +125,7 @@ def stop():
         count = stop_service("web")
     print("网页网关已停止。" if count else "没有运行中的网页网关。")
     if count:
-        print("提示：若飞行中停止网页，机载链路监测约 2 秒后会触发返航悬停。")
+        print("提示：飞行中停止网页会触发机载应急；位置控制返原点悬停，虚拟遥控器请求降落。")
     if owned("sim"):
         print("仿真仍在运行；如需停止：./scripts/px4_sim.sh stop")
     if owned("flight"):
@@ -129,8 +145,7 @@ def status():
         print(f'{record["name"]}: running (PID {record["pid"]})')
         try:
             state = fetch_state(host, port)
-            link = "已连接" if state.get("connected") else "未连接"
-            print(f'  地址：{browse_url(host, port)} · 机载：{link}')
+            print(f'  地址：{browse_url(host, port)} · 机载：{connection_summary(state)}')
         except (OSError, ValueError):
             print(f'  地址：{browse_url(host, port)} · HTTP 未响应')
     main = next((record for record in web if record.get("name") == "web"), None)
@@ -143,7 +158,7 @@ def status():
     elif owned("sim"):
         print("仿真：运行中（./scripts/px4_sim.sh status）")
     else:
-        print("机载：未运行（仿真 ./scripts/px4_sim.sh start 或实机 ./scripts/px4_flight.sh start）")
+        print("本机未启动机载进程；若机载服务运行在 Orin，请以上方远端连接状态为准。")
 
 
 def lan(host, port):
