@@ -3,8 +3,8 @@ import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from px4_web import aircraft_connected, connection_summary
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src' / 'PX4_Control'))
+from px4_web_control.px4_web import aircraft_connected, connection_summary
 
 
 class WebConnectionStatus(unittest.TestCase):

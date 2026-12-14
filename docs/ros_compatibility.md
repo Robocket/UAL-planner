@@ -11,14 +11,14 @@
   Eigen／pybind11 在本工作区编译；保留原采集时间和 LiDAR frame，新增定时轨迹消息。
   不要求 Noetic、ros1_bridge 或外部 EGO 工作空间；来源和本地适配见
   [NOTICE](../src/Pointcloud_Voxels/vendor/ego_planner/NOTICE.md)。
-- 启动、设备配置、RViz 分别位于根目录 `launch/`、`config/`、`rviz/`。
+- 算法启动文件位于 `src/Pointcloud_Voxels/launch/`；公共设备配置和 RViz 仍位于根目录 `config/`、`rviz/`。
 - 根目录资源由算法包 `pointcloud_voxels` 安装；不再使用独立 Bringup 包。
 - 新入口：`ros2 launch pointcloud_voxels scene_water.launch.py`。
   历史 D1 全链路入口：`ros2 launch pointcloud_voxels d1.launch.py`。
 
 ## 构建与数据
 
-使用 `scripts/build_jazzy.sh`，输出到 `build/jazzy`、`install/jazzy`、`log/jazzy`。
+使用 `tools/build_jazzy.sh`，输出到 `build/jazzy`、`install/jazzy`、`log/jazzy`。
 脚本清除继承的其他 ROS 发行版路径。旧 ws_ual 的 catkin 编译产物不参与本仓库构建。
 
 标准输入为 ROS 2 Image、PointCloud2、CameraInfo、`ins_seg/DetectionResult` 及兼容的

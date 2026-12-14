@@ -21,7 +21,7 @@ MAVLink 后端不依赖 `px4_msgs` 或 MicroXRCEAgent，不发布 `/fmu/*`。
 
 ```bash
 cd ~/DDD/UAL-live-workspace
-./scripts/setup_px4_flight.sh
+./src/PX4_Control/tools/setup_px4_flight.sh
 ls -l /dev/serial/by-id/
 ./scripts/px4_flight.sh start --read-only
 ./scripts/px4_flight.sh status
@@ -78,6 +78,13 @@ USB 完全中断时无法向飞控发送降落命令，最终仍需 PX4 自身�
 机载 `watchdog` 继续独立监测网页发布进程，复用本次起飞点上方返航悬停动作。
 手机浏览器断开只释放页面控制权；机载应急不由手机或网页直接发布。
 
+## 定点遥控
+
+网页只保留原有位置控制：起飞并悬停、按住方向键移动（松开悬停）、指定目标坐标、悬停与降落。
+指令由机载 Controller 转换为 NED 位置和 yaw 设定点，通过 Offboard 执行；
+需要有效且实时的水平/垂直定位、姿态及飞控起飞前检查。USB 心跳已连接不代表可以定点飞行。
+独立 watchdog 在地面发布进程失联时请求返回本次起飞点上方并悬停；恢复连接后须明确接管。
+
 ## 地面网页
 
 ```bash
@@ -88,67 +95,12 @@ UAL_CONTROL_DISCOVERY_RANGE=SUBNET ./scripts/px4_web.sh start
 两端的控制域（默认 84）、命名空间（默认 `ual_sim`）须一致；域 83 保留在飞机本机。
 MAVLink 不使用 PX4 DDS 命名空间，`UAL_NAMESPACE` 此时只影响 ROS 控制/应急话题。
 
-## 虚拟遥控器页面（不依赖水平定位）
-
-侧边栏新增“虚拟遥控器”，直接地址 `http://Orin的IP:8765/#rc`。
-左摇杆控制升降/转向，右摇杆控制前后/左右倾斜；双指可同时操作。
-松手回中，定高模式保持高度，水平漂移需要操作者修正；这不是定点悬停。
-本页面只支持 MAVLink 后端，与原位置控制互斥。
-
-一次性配置步骤（Orin 的 SSH 终端，飞机落地且未解锁）：
-
-```bash
-cd ~/DDD/UAL-live-workspace
-./scripts/px4_flight.sh stop
-# 不带 --apply 时只读取并展示修改计划：
-./scripts/px4_flight.sh configure-rc
-# 显式应用并读回校验，无解锁/起飞/重启：
-./scripts/px4_flight.sh configure-rc --apply
-./scripts/px4_flight.sh start
-# 网页尚未运行时：
-UAL_CONTROL_DISCOVERY_RANGE=SUBNET ./scripts/px4_web.sh start
-```
-
-配置命令只设置以下虚拟遥控器配置；不会关闭姿态、传感器、电池等起飞检查：
-
-| 参数 | 值 | 用途 |
-|---|---|---|
-| COM_RC_IN_MODE | 1 | 允许 MAVLink 虚拟摇杆 |
-| NAV_RCL_ACT | 3 | 手动输入失联时降落 |
-| COM_RC_LOSS_T | 0.5 | 飞控识别手动输入丢失的超时 |
-| COM_FAIL_ACT_T | 0 | 失联后不等待返航/悬停阶段 |
-| COM_RCL_EXCEPT | 0 | 不豁免手动输入失联检测 |
-
-配置会改变飞控持久参数。检查命令先展示当前值，`--apply` 明确写入且每项读回核验。
-选择接回实体遥控器或其他输入方案时，应按实际输入源重新配置。
-依据：[PX4 手动输入](https://docs.px4.io/main/en/config/manual_control)、
-[PX4 1.17 参数表](https://docs.px4.io/v1.17/en/advanced_config/parameter_reference)。
-
-网页操作：
-
-1. 取得页面控制权，选择“虚拟遥控器”。
-2. 点击“启用定高遥控”：发送中位/低油门输入并请求定高模式，等待 PX4 反馈。
-3. 起飞检查通过后，“按住 1.5 秒解锁”可用。解锁前后均保持低油门，直到主动上推左杆。
-4. 上推左杆升高，松手回中保持高度；右杆修正水平漂移。界面百分比为输入杆量，不是油门功率。当前前后/左右、升降、转向分别缩放为 35%、50%、40% 的最大杆量；这不保证固定飞行速度。
-5. 点击“降落”或手动下降；只有新鲜着陆状态确认落地，才允许“落地后锁定”。没有强制空中锁定。
-6. 未解锁时可“停用”；飞行中切换到其他页面只回中，不停用机载手动输入流。
-
-机载以 20 Hz 发送 MANUAL_CONTROL。浏览器输入过期 0.35 秒后回中；网页进程仍存活时，
-手机失焦/切页/断开不触发返航或降落。独立 watchdog 检测当前网页发布进程失联后发出通用
-降落请求；应急动作与检测继续分离。USB 或机载进程完全失效时由 PX4 手动输入失联降落兜底。
-只读模式下，启用、解锁、摇杆、降落、锁定全部禁用，参数读取仍可进行。
-
-本次页面、协议和状态机检查在忽略目录 `sim/runtime/` / `sim/logs/` 保存。
-协议集成使用独立 ROS 域 176/177 和 `/dev/pts/*` 假飞控，验证无水平定位下的模式切换、
-解锁反馈、双轴输入、超时回中及网页发布进程断联降落。真实飞控只读取状态和参数，未解锁。
-这些检查不等于已完成真实定高飞行、降落或 USB 拔插验收。
-
 ## 可选：保留 UART + DDS 后端
 
 只有使用 TELEM UART、并准备启用 PX4 uXRCE-DDS 时才选择这一分支：
 
 ```bash
-./scripts/setup_px4_flight.sh --transport dds
+./src/PX4_Control/tools/setup_px4_flight.sh --transport dds
 ./scripts/px4_flight.sh start --transport dds --device /dev/ttyTHS1 --baud 921600
 # 无飞控进程自检：
 ./scripts/px4_flight.sh start --udp

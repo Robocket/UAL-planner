@@ -96,7 +96,7 @@ class YoloDetector(Node):
         if not self.weights.is_file():
             raise FileNotFoundError(
                 f'YOLO weights not found: {self.weights}. Run '
-                'scripts/fetch_yolo_detector_weights.py or set the weights parameter.'
+                'src/Instance_Seg/tools/fetch_yolo_detector_weights.py or set the weights parameter.'
             )
         expected_hash = str(p['weights_sha256']).strip().lower()
         if expected_hash and _sha256(self.weights) != expected_hash:

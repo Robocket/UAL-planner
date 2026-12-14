@@ -1,0 +1,43 @@
+# Copy this profile and its calibration files before selecting a new device.
+schema_version: 1
+name: stereo_imu_template
+mode: stereo_imu
+backend: ../backend.yaml
+estimator: ../estimator.yaml
+calibration_confirmed: false
+cameras:
+  - image_topic: /new_camera/left/image_raw
+    camera_info_topic: /new_camera/left/camera_info
+    calibration_file: ../calibration/generic_left.yaml
+    body_T_camera: null   # camera -> IMU/body, not its inverse.
+  - image_topic: /new_camera/right/image_raw
+    camera_info_topic: /new_camera/right/camera_info
+    calibration_file: ../calibration/generic_right.yaml
+    body_T_camera: null
+imu:
+  enabled: true
+  topic: /imu/data
+  acc_n: null
+  gyr_n: null
+  acc_w: null
+  gyr_w: null
+  g_norm: 9.81
+# Device drivers may run externally. Set a package/executable/parameters mapping
+# here if this launch should also start your camera/combined sensor driver.
+driver: null
+odometry:
+  input_topic: /vins_estimator/odometry
+  output_topic: /vins/odometry
+  status_topic: /vins/status
+  world_frame: world
+  body_frame: body
+  camera_frame: camera
+  max_age_sec: 0.5
+  future_tolerance_sec: 0.05
+monitor:
+  input_timeout_sec: 1.0
+  stereo_tolerance_sec: 0.003
+runtime:
+  mode: check
+  start_camera: false
+  use_sim_time: false

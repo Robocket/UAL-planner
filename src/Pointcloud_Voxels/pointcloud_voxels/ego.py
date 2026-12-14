@@ -23,7 +23,7 @@ def require_native():
         from . import _ego_native
     except ImportError as error:
         raise RuntimeError(
-            'EGO native module is unavailable; run scripts/build_jazzy.sh and '
+            'EGO native module is unavailable; run tools/build_jazzy.sh and '
             'source install/jazzy/setup.bash (no automatic A* fallback)'
         ) from error
     return _ego_native

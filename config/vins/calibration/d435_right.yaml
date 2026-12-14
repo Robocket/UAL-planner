@@ -1,0 +1,7 @@
+# Uncalibrated template. Do not copy another camera's calibration here.
+model_type: PINHOLE
+camera_name: d435_right
+image_width: 640
+image_height: 480
+distortion_parameters: {k1: null, k2: null, p1: null, p2: null}
+projection_parameters: {fx: null, fy: null, cx: null, cy: null}

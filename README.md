@@ -59,8 +59,24 @@ bbox 继续发布，连续 `bbox_timeout_sec` 未匹配才过期。稳定 `track
 
 ## 目录与接口
 
-算法包在 `src/` 并列；启动、参数和显示文件分别直接位于根目录 `launch/`、`config/`、
-`rviz/`。已移除独立的 Bringup 包，这些根目录资源由 `pointcloud_voxels` 包安装。
+算法与飞控代码按功能放在 `src/` 对应 ROS 包中；launch 文件由各包维护。
+根目录 `scripts/` 只保留调用 `src/*/launch/` 的启动脚本，不存放业务 Python、安装或验证程序。
+公共传感器参数和显示文件仍位于根目录 `config/`、`rviz/`，由 `pointcloud_voxels` 安装。
+
+```text
+scripts/                         # launch 启动入口，保留原命令参数
+src/PX4_Control/                  # 飞控管理、MAVLink、网页、watchdog 与 launch
+src/Pointcloud_Voxels/launch/     # 点云、规划、回放和历史融合 launch
+src/Pointcloud_Voxels/tools/      # bag 数据转换
+src/Instance_Seg/tools/           # 模型下载工具
+tools/                           # 工作空间构建和 ROS 安装
+tests/integration/               # 需要 ROS、数据或仿真的集成验证
+```
+
+飞控首次依赖准备位于 `src/PX4_Control/tools/`。也支持构建后直接使用原生 launch 参数：
+`ros2 launch ual_px4_control px4_flight.launch.py action:=status`。
+实机只读启动为 `action:=start read_only:=true`；使用 `scripts/px4_flight.sh` 时仍沿用
+`start --read-only`。仓库位置可通过 `UAL_WORKSPACE_ROOT` 指定，运行数据继续保存在忽略的 `sim/`。
 
 本机数据统一放在仓库根目录 `data/`，`.gitignore` 已忽略整个目录，
 包括原始 bag、转换包、图像及报告，不纳入 Git 提交或上传。
@@ -68,6 +84,9 @@ bbox 继续发布，连续 `bbox_timeout_sec` 未匹配才过期。稳定 `track
 - `src/Instance_Seg`（`ins_seg`）：SAM3 掩码节点、YOLO OBB/检测节点、消息与压缩图像适配器。
 - `src/Pointcloud_Voxels`（`pointcloud_voxels`）：掩码/检测多边形选点、点云 3D bbox、三维体素、EGO-Planner 局部轨迹及 ROS 2 消息包装。
 - `src/Livox_Avia_Driver`：原有 Livox CustomMsg 接口和 PointCloud2 转换。
+- `src/PX4_Control`（`ual_px4_control`）：飞控通信、机载执行、独立 watchdog、网页与运行管理。
+- `src/Sensor_Recording`（`ual_sensor_recording`）：D435 驱动启动、就绪检测和 ROS 2 录包。
+- `src/VINS_Bringup`（`ual_vins_bringup`）：设备 profile、VINS 后端启动、输入诊断及里程计接口。
 - `src/Landing_Obstacle_Warning`、`src/Auto_Landing`：保留的历史算法，不在新检测/掩码栅格入口中启动。
 
 | 输入/输出 | 话题与含义 |
@@ -113,7 +132,16 @@ LiDAR→位姿机体的外参，再在 `takeoff` 世界系中做 `floor(point / 
   若启动后还移动过飞机，在起飞前调用 `ros2 service call /mask_voxels/set_takeoff_origin std_srvs/srv/Trigger '{}'`
   重新锁定当前点，同时清空旧体素、bbox 和路径输入。也支持 `explicit` 配置固定的米制 `world_origin`。
 - 启动时传入 `world_config:=$PWD/config/vins_world.yaml`，并使用新设备对应的 `sensor_config` 和
-  `geometry_config`。VINS 节点本身需另行启动；本轮接通的是其里程计消费接口。
+  `geometry_config`。VINS 框架现提供 `scripts/vins.sh`，默认无设备配置检查；
+  设备 profile、标定和后端选择见 [VINS 框架说明](docs/VINS_FRAMEWORK.md)。
+
+```bash
+./scripts/vins.sh                         # 无设备：检查配置和待填项
+./scripts/vins.sh mode:=monitor          # 观察配置的话题，未标定不输出里程计
+```
+
+设备参数位于 `config/vins/`，默认 D435 使用左右红外双目、无 IMU。
+实际运行还需安装兼容的 ROS 2 VINS 后端并填写/确认标定；双目无 IMU 的世界轴向需单独核验。
 
 现有水面回放默认使用 [config/scene_water_world.yaml](config/scene_water_world.yaml)。用户确认
 姿态采用 NED；包中的位置为经度/纬度/高度，独立适配器先转为局部 ENU 米制坐标，再处理点云。
@@ -142,14 +170,14 @@ ros2 launch pointcloud_voxels scene_water.launch.py \
 在具有 Ubuntu 24.04 / ROS 2 Jazzy 的机器上：
 
 Ubuntu 24.04 尚未安装 ROS 2 时，可在本机终端执行
-`sudo bash scripts/install_jazzy.sh`，安装 Jazzy 基础环境、RViz 和本仓库的系统开发依赖。
+`sudo bash tools/install_jazzy.sh`，安装 Jazzy 基础环境、RViz 和本仓库的系统开发依赖。
 脚本使用官方 ROS apt-source，不修改 `.bashrc` 或下载模型；安装需要 sudo 密码。
 
 ```bash
 cd ~/DDD/UAL-planner
 source /opt/ros/jazzy/setup.bash
 rosdep install --from-paths src --ignore-src -r -y
-./scripts/build_jazzy.sh
+./tools/build_jazzy.sh
 source install/jazzy/setup.bash
 ```
 
@@ -159,7 +187,7 @@ source install/jazzy/setup.bash
 默认检测后端是 YOLO11n-OBB（DOTA `small vehicle` / `large vehicle`）。代码不提交权重；显式下载并校验：
 
 ```bash
-python3 scripts/fetch_yolo_detector_weights.py
+python3 src/Instance_Seg/tools/fetch_yolo_detector_weights.py
 # 默认写入 ~/.cache/ual_planner/models/yolo11n-obb.pt
 ```
 
@@ -186,6 +214,19 @@ python3 -m venv --system-site-packages .venv-yolo
 继续使用 SAM3 时，`seg_q4_node` 仍可能在首次启动下载约 707 MB 的 GGML 权重；
 Python/TorchAO 回退使用原有 `src/Instance_Seg/requirements.txt`。
 
+## RealSense D435 录包
+
+```bash
+./scripts/record_realsense.sh                 # 启动驱动并录制，Ctrl+C 保存
+./scripts/record_realsense.sh duration:=60    # 定时录制
+./scripts/record_realsense.sh infrared:=true  # 同时录左右红外图，供双目 VINS 使用
+```
+
+默认录制彩色、原始/对齐深度、内参和 TF，保存到忽略的 `data/recordings/`。
+首次需安装 `ros-jazzy-realsense2-camera`。参数、安装和验证说明见
+[RealSense 录包](docs/REALSENSE_RECORDING.md)。代码位于 `src/Sensor_Recording/`，
+根目录脚本仅调用本包 launch。
+
 ## PX4 网页飞行仿真
 
 **PX4 SITL + Gazebo Harmonic / x500** 仿真与网页控制台已拆成两个独立服务：
@@ -199,7 +240,7 @@ Python/TorchAO 回退使用原有 `src/Instance_Seg/requirements.txt`。
 不自动接入现有 EGO 轨迹。
 
 ```bash
-./scripts/setup_px4_sim.sh       # 首次部署；本机已经完成
+./src/PX4_Control/tools/setup_px4_sim.sh       # 首次部署；本机已经完成
 ./scripts/px4_sim.sh start       # 仅启动仿真（Gazebo / PX4 / 机载）
 ./scripts/px4_web.sh start       # 仅启动网页控制台
 # 浏览器访问 http://127.0.0.1:8765
@@ -214,15 +255,17 @@ Python/TorchAO 回退使用原有 `src/Instance_Seg/requirements.txt`。
 `./scripts/px4_sim.sh status` 和 `./scripts/px4_web.sh status` 查看。
 
 仿真源码、模型、依赖、构建和日志均在 Git 忽略的 `sim/` 下，不上传仓库。
-应用源码位于 `apps/px4_web_control/`。操作、接口、断联策略及测试见
+应用源码位于 `src/PX4_Control/px4_web_control/`。操作、接口、断联策略及测试见
 [PX4 网页仿真说明](docs/PX4_WEB_SIM.md)。
+
+网页只提供原有定点遥控：起飞悬停、按键移动、目标坐标、悬停和降落；需要有效定位。
 
 实机侧另有机载控制链：Orin 上运行 USB-C MAVLink `onboard` 和独立 `watchdog`，
 地面网页仍用 `px4_web.sh`。首次准备和启动方式见
 [PX4 实机机载控制链](docs/PX4_REAL_FLIGHT.md)：
 
 ```bash
-./scripts/setup_px4_flight.sh       # ROS 2 + pymavlink，不装 Gazebo
+./src/PX4_Control/tools/setup_px4_flight.sh       # ROS 2 + pymavlink，不装 Gazebo
 ./scripts/px4_flight.sh start --read-only  # 先查看 USB MAVLink 遥测，飞行指令禁用
 ./scripts/px4_flight.sh status
 ```
@@ -256,7 +299,7 @@ Python 虚拟环境的激活脚本和命令入口也包含路径；一般应重�
 `~/.cache/ual_planner/20261127-relocate-k2axwmbi/`，迁移清单为其中的 `migration.json`。
 为避免重新下载，固定版本 SAM3 源码已复制到用户缓存 `~/.cache/ual_planner/sources/`，
 新构建复用源码并重新编译，不再引用旧 `ws_ual` 工作空间的源码路径。
-普通 `./scripts/build_jazzy.sh` 可继续增量构建；彻底清空构建目录后，CMake 默认重新获取依赖源码。
+普通 `./tools/build_jazzy.sh` 可继续增量构建；彻底清空构建目录后，CMake 默认重新获取依赖源码。
 迁移后五包重建、94 项 CTest、模型加载及实帧检测／EGO／RViz 检查通过，报告见
 `data/validation_relocation_20261127/detection_frame.json`。
 
@@ -325,7 +368,7 @@ ros2 bag play "$PWD/data/Scene_Water_20260805_013651_ros2_jazzy" --clock
 新包已经包含 `/left_camera/image` 和 `/livox/lidar/points`。
 后续启动算法的 Scene_Water 入口时，必须添加
 `start_image_adapter:=false start_livox_adapter:=false`，避免重复发布原图或误把 PointCloud2 当 CustomMsg。
-转换脚本为 `scripts/convert_scene_water_bag.py`，本机使用独立环境
+转换脚本为 `src/Pointcloud_Voxels/tools/convert_scene_water_bag.py`，本机使用独立环境
 `/home/crl/.cache/ual-bag-convert-venv`（rosbags 0.11.9，复用系统 OpenCV）；不依赖 ROS 1。
 源时间戳和 frame 均未改写，原图的空 frame_id 和原始时间基准差异仍保留。
 逐话题计数与像素校验记录见输出目录内的 `conversion_report.json`。
@@ -400,7 +443,7 @@ ros2 launch pointcloud_voxels scene_water.launch.py \
 
 `selection_mode:=bbox` 仍作为 `cluster` 的历史别名保留。
 
-历史完整融合链路仍可通过根目录 `d1.launch.py`、`avia.launch.py`、`hil_sim.launch.py`、
+历史完整融合链路位于 `src/Pointcloud_Voxels/launch/`，仍可通过 `d1.launch.py`、`avia.launch.py`、`hil_sim.launch.py`、
 `ual_planner.launch.py` 使用，例如 `ros2 launch pointcloud_voxels d1.launch.py`。
 它们保留原有投影/实例图/Landing 行为，独立于新的检测栅格入口。
 
@@ -420,7 +463,7 @@ B-spline / Rebound / L-BFGS 源码，固定版本
 完整飞行 FSM、跨帧占用融合与该规划器到飞控的闭环接入仍属于后续工作。
 
 ```bash
-./scripts/build_jazzy.sh
+./tools/build_jazzy.sh
 source install/jazzy/setup.bash
 # 原有 scene_water / mask_voxels / cluster_bbox 启动命令默认启用 EGO。
 # 显式指定或切回旧 A* 对照：
@@ -509,7 +552,7 @@ colcon --log-base log/jazzy test --build-base build/jazzy --install-base install
 colcon test-result --test-result-base build/jazzy --verbose
 ```
 
-`scripts/verify_detection_pipeline.py --report-dir data/<new-directory>` 会从转换包选一帧
+`tests/integration/verify_detection_pipeline.py --report-dir data/<new-directory>` 会从转换包选一帧
 真实图像和相同采集时刻点云，启动检测、选点、路径规划和 RViz，检查检测消息、选中点云、
 体素、标注图、路径端点、路径 Marker 和 RViz 的 `/ship/path` 订阅；
 默认使用近似几何、本机 `.venv-yolo` 和已校验权重，既有报告不会覆盖。
@@ -517,7 +560,7 @@ colcon test-result --test-result-base build/jazzy --verbose
 `--start-offset` 指定含车辆的同步数据；直接使用默认水面第 300 秒会因无车辆而无法通过。
 本机本次结果保存在
 [detection_frame.json](data/validation_point_bbox_20261028/detection_frame.json)
-（`data/` 被 Git 忽略）。`scripts/verify_scene_water_pipeline.py` 仍用于 SAM3 掩码兼容路径。
+（`data/` 被 Git 忽略）。`tests/integration/verify_scene_water_pipeline.py` 仍用于 SAM3 掩码兼容路径。
 
 2026-10-28 的五包 Jazzy 构建通过，CTest 汇总86项、零错误/失败/跳过。
 新增 7 项点云 bbox 生成/维护测试，覆盖投影聚类、PCA/AABB、法向高度、低置信度不更新、

@@ -90,13 +90,13 @@ PX4、机载监测、机载执行各自的进程，不再同时启动网页；`p
 因此网页只显示有效的剩余电量与电压，电流/功率/已用 mAh 为 `—`，不把缺测显示成零耗电。
 实机电流计或智能电池提供有效测量后会自动显示，无需更换网页。
 
-`setup_px4_sim.sh` 在编译前调用 `scripts/configure_px4_telemetry.py`，给本地 PX4 DDS 发布表
+`setup_px4_sim.sh` 在编译前调用 `src/PX4_Control/px4_web_control/configure_px4_telemetry.py`，给本地 PX4 DDS 发布表
 增加 `/fmu/out/vehicle_thrust_setpoint`（电池话题原本已启用）。已有环境增量更新方式：
 
 ```bash
 # 先确认仿真已落地，再停止；修改只发生在忽略的 sim/ 源码中
 ./scripts/px4_sim.sh stop
-python3 scripts/configure_px4_telemetry.py sim/sources/PX4-Autopilot
+python3 src/PX4_Control/px4_web_control/configure_px4_telemetry.py sim/sources/PX4-Autopilot
 source /opt/ros/jazzy/setup.bash
 PATH="$PWD/sim/venv/bin:$PATH" make -C sim/sources/PX4-Autopilot -j2 px4_sitl_default
 ./scripts/px4_sim.sh start
@@ -153,7 +153,7 @@ UAL_CONTROL_DISCOVERY_RANGE=SUBNET ./scripts/px4_sim.sh start
 # 可同时添加 --headless
 ```
 
-**地面电脑（网页角色）**：需要仓库中的 `apps/px4_web_control/`、`scripts/px4_control.sh`
+**地面电脑（网页角色）**：需要仓库中的 `src/PX4_Control/`、`scripts/px4_control.sh`
 和 `scripts/px4_web.sh`、ROS 2 Jazzy 的 rclpy/std_msgs，以及 aiohttp；无需 Gazebo、PX4 源码或 px4_msgs。
 
 ```bash
@@ -191,7 +191,7 @@ ros2 topic echo /ual_sim/control/state --qos-reliability best_effort
 将来连接实机 PX4 时，在机载电脑运行：
 
 ```bash
-./scripts/setup_px4_flight.sh      # 首次：ROS 2 Jazzy + px4_msgs + DDS Agent
+./src/PX4_Control/tools/setup_px4_flight.sh      # 首次：ROS 2 Jazzy + px4_msgs + DDS Agent
 ./scripts/px4_flight.sh start      # Agent / watchdog / onboard
 ./scripts/px4_flight.sh status
 ```
@@ -299,9 +299,9 @@ PX4 私有话题为 `/ual_sim/fmu/in/{offboard_control_mode,trajectory_setpoint,
 
 所有下载的仿真源码、模型、Python 环境、px4_msgs、构建结果、日志和浏览器测试产物均在
 Git 忽略的 `sim/` 下，不上传仓库。`sim/COLCON_IGNORE` 防止主工作区发现仿真依赖。
-应用源码位于 `apps/px4_web_control/`，不改变原点云回放和 RViz 启动链路。
+应用源码位于 `src/PX4_Control/px4_web_control/`，不改变原点云回放和 RViz 启动链路。
 
-首次安装入口：`./scripts/setup_px4_sim.sh`。需要 Ubuntu 24.04、ROS 2 Jazzy、
+首次安装入口：`./src/PX4_Control/tools/setup_px4_sim.sh`。需要 Ubuntu 24.04、ROS 2 Jazzy、
 `ros-jazzy-ros-gz`、C++ 开发环境和 Python ROS 构建依赖；默认使用 2 个编译任务。
 固定 PX4 v1.16.0（`6ea3539157ca358c70a515878b77077af7d4611d`）、px4_msgs release/1.16
 （`392e831c1f659429ca83902e66820d7094591410`）、Agent v2.4.3
@@ -317,13 +317,13 @@ sim/venv/bin/python -m pip install playwright==1.51.0
 PLAYWRIGHT_BROWSERS_PATH="$PWD/sim/browsers" sim/venv/bin/python -m playwright install chromium
 
 # 网关运行后验证布局/触摸交互；浏览器隔离替换 WebSocket，不向 ROS 发布指令
-sim/venv/bin/python scripts/verify_px4_web_layout.py
+sim/venv/bin/python tests/integration/verify_px4_web_layout.py
 
 # 分别启动仿真和网页后依次验证；测试会起飞并自动清理降落
-sim/venv/bin/python scripts/verify_px4_web_sim.py
+sim/venv/bin/python tests/integration/verify_px4_web_sim.py
 source /opt/ros/jazzy/setup.bash
 source sim/ros_ws/install/setup.bash
-sim/venv/bin/python scripts/verify_px4_emergency.py
+sim/venv/bin/python tests/integration/verify_px4_emergency.py
 ```
 
 `verify_px4_web_sim.py` 检查正常飞行、移动、降落、再次起飞、发出目标点后关闭页面仍完成任务、

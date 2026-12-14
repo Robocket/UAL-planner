@@ -14,7 +14,7 @@
 - [x] 栅格只统计圆形 ROI 内的单元，并加入 `max_grid_cells` 内存上限。
 - [x] RANSAC 随机种子改为参数 `ransac_seed`，保证测试可复现。
 - [x] 二次平面分类点数不足时安全返回 UNKNOWN，而不是继续输出不可靠结果。
-- [x] Landing、实例分割、点云投影、实例图作为并列节点；当前历史入口在根目录 `launch/`，由 `pointcloud_voxels` 安装。
+- [x] Landing、实例分割、点云投影、实例图作为并列节点；当前历史入口在 `src/Pointcloud_Voxels/launch/`，由 `pointcloud_voxels` 安装。
 - [x] `ins_seg/launch/seg.launch.py` 恢复为只启动本包三个节点，不再包含 Landing。
 - [x] 算法公共参数集中到仓库根目录 `config/common.yaml`。
 - [x] D1、Avia、HIL 的话题、时钟、坐标系、雷达/相机标定与设备覆盖分别集中到
@@ -25,7 +25,7 @@
 - [x] 点云投影与实例图统一以世界坐标为内部计算基准；原始传感器/机体点云先转换到
   里程计世界系，`/projected_cloud` 与 `/projected_instance_info` 使用相同世界 frame_id。
 - [x] 提供 D1、Avia、HIL 三个 Jazzy launch；设备驱动不耦合到算法启动层。
-- [x] RViz launch 与统一显示配置位于仓库根目录；当前由 `pointcloud_voxels` 安装和启动。
+- [x] RViz launch 位于 `src/Pointcloud_Voxels/launch/`，显示配置位于根目录 `rviz/`；由 `pointcloud_voxels` 安装和启动。
 - [x] 核对 Scene_Water 原始 bag 的实际话题、消息类型与 frame；原始输入严格使用
   `/left_camera/image/compressed`、`/livox/lidar`、`/livox/imu` 和
   `/fsdk/aircraft_state`。

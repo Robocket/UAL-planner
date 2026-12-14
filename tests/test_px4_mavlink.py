@@ -5,7 +5,7 @@ import sys
 from types import SimpleNamespace
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'apps'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src' / 'PX4_Control'))
 from px4_web_control.control import Controller
 from px4_web_control.mavlink_transport import MAVLinkTransport, px4_nav
 
@@ -99,10 +99,8 @@ class MAVLinkTests(unittest.TestCase):
         self.link.setpoint([0, 0, -2, 0])
         self.assertEqual(self.wire.calls, [])
         self.link.maintenance()
-        self.assertEqual([x[0] for x in self.wire.calls], ['heartbeat_send', 'command_long_send', 'param_request_read_send'])
+        self.assertEqual([x[0] for x in self.wire.calls], ['heartbeat_send', 'command_long_send'])
         self.assertEqual(self.wire.calls[1][1][2], 511)  # telemetry-rate request only
-        self.link.manual_control([1, 1, 1, 1])
-        self.assertEqual(self.link.manual_controls_sent, 0)
 
     def test_stale_link_stops_output(self):
         self.healthy()
@@ -111,6 +109,35 @@ class MAVLinkTests(unittest.TestCase):
         self.link.command(400, 1)
         self.link.setpoint([0, 0, -2, 0])
         self.assertEqual(self.wire.calls, [])
+
+    def test_direction_buttons_still_publish_position_setpoints(self):
+        self.healthy()
+        self.c.claim('operator')
+        self.c.home = [0, 0, 0]
+        self.c.target = [2, 3, -1, .5]
+        self.c.operation, self.c.streaming = 'hold', True
+        self.c.telemetry.armed, self.c.telemetry.nav = True, 14
+        self.c.command('operator', {'action': 'manual', 'forward': 1,
+                                   'right': 0, 'up': 0, 'yaw': 0, 'speed': 1})
+        self.now += .05
+        self.healthy()
+        self.c.tick()
+        self.assertGreater(self.c.target[0], 2)
+        self.assertGreater(self.c.target[1], 3)
+        self.assertEqual([name for name, _ in self.wire.calls],
+                         ['set_position_target_local_ned_send'])
+        self.c.command('operator', {'action': 'hold'})
+        self.assertIsNone(self.c.manual)
+        self.assertEqual(self.c.target[:3], [2, 3, -1])
+
+    def test_removed_transmitter_commands_cannot_change_position_control(self):
+        self.healthy()
+        self.c.claim('operator')
+        for action in ('rc_enable', 'rc_arm', 'rc_input', 'rc_center', 'rc_land'):
+            with self.subTest(action=action), self.assertRaises(ValueError):
+                self.c.command('operator', {'action': action})
+        self.assertEqual(self.wire.calls, [])
+        self.assertIsNone(self.c.target)
 
     def test_command_fields_and_ack_target_filter(self):
         self.link.command(176, 1, 6, 0)

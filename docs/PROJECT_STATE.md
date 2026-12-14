@@ -310,3 +310,74 @@ visual-only 的历史试验和交接仍保存在该分支，不表示其权重/�
 
 用户 2026-10-28 明确要求：**以后提交包括推送**。后续完成提交后同步推送到
 `origin/master`；当前远端 push URL 为 GitHub SSH 443，fetch 仍为 HTTPS。
+
+
+## 2026-12-11：按功能归位源码与启动入口
+
+本次目录规则替代此前根目录 launch/apps/scripts 混放的安排。算法 launch 迁至
+`src/Pointcloud_Voxels/launch/`；飞控实现、运行管理、网页和 launch 统一属于
+`src/PX4_Control/`（ROS 包 `ual_px4_control`）。根目录 `scripts/` 只调用各包 launch，
+旧的飞控 CLI 参数保持兼容。构建/安装位于 `tools/`，飞控依赖准备位于其包的 `tools/`，
+模型下载与 bag 转换分别位于 `src/Instance_Seg/tools/`、`src/Pointcloud_Voxels/tools/`；
+需要真实数据或仿真的验证程序位于 `tests/integration/`。上文旧路径为历史记录。
+公共 `config/`、`rviz/` 和忽略的 `data/`、`sim/` 路径不变。
+
+验证：Orin NX 原生构建 5 个相关 ROS 包通过（`INS_SEG_BUILD_SAM3=OFF`，不下载 SAM3）；
+启用 `UAL_RUN_ROS_TESTS=1` 的完整 unittest 回归 180 项通过，无跳过。
+两个包安装后的 13 个 launch 均通过 `--show-args`；原生飞控 `action:=status`、
+`ros2 run` 帮助入口及根目录旧 CLI 参数检查通过。仓库外的部署配置已同步移除旧根目录
+launch 挂载与同步路径，部署测试 5 项通过。未进行真实飞行或整套 Gazebo/实帧回放验收。
+
+## 2026-12-11：移除虚拟遥控器，只保留原定点遥控
+
+删除虚拟遥控器页面/静态脚本/样式、独立摇杆状态机、`rc_*` 公共指令、
+MAVLink 手动输入发送、专用参数轮询和 `configure-rc` 配置入口，清理其应急分支。
+保留原 Controller 的 Offboard 位置/yaw 设定点、起飞悬停、按键移动后松开悬停、
+目标坐标、降落，以及独立 watchdog 的返本次起飞点上方悬停。
+旧 `#rc` 页面链接回到飞行控制页，旧指令在协议和控制器层被拒绝。
+
+验证：NX 上 `ual_px4_control` 重建通过；启用 ROS 节点测试的 171 项回归全部通过。
+Windows Edge 浏览器使用真实静态资源及本地模拟 WebSocket，在桌面、手机竖屏/横屏共
+6 种尺寸验证导航、旧链接回退、原位置指令和只读限制，页面无脚本错误。
+本轮未连接真实飞控或修改其持久参数，未进行真实飞行验收。
+
+## 2026-12-11：D435 驱动与录包
+
+新增 `src/Sensor_Recording`（`ual_sensor_recording`），根目录
+`scripts/record_realsense.sh` 只调用包内 `realsense_record.launch.py`。
+默认启动 RealSense D435 彩色/深度 640×480@30 和对齐深度，关闭 IMU；
+收到各必需相机流及内参后，录制标准 ROS 2 SQLite3 bag 到忽略的 `data/recordings/`。
+支持 Ctrl+C 保存、定时停止、点云开关、序列号和额外话题；同名目录拒绝覆盖。
+源代码安装的相机驱动可通过 `REALSENSE_SETUP` 加载。
+
+验证：新包在 NX 上构建通过，9 项配置/数据保护单元测试通过；使用本机独立 ROS 域的
+合成相机话题，验证真实 rosbag2 定时录制、原始图像内容和静态 TF、Ctrl+C 后的可读元数据、
+已有数据保护以及无图像超时不创建空 bag。报告为
+`sim/runtime/validation/d435-recording-f6f0ze_h/report.json`。
+NX 当前未安装 `ros-jazzy-realsense2-camera`，USB 列表中也未发现 D435，尚未实机验证。
+使用前安装驱动并连接相机，详见 `docs/REALSENSE_RECORDING.md`。
+
+## 2026-12-11：无设备 VINS 框架与设备 profile
+
+新增 `src/VINS_Bringup`（`ual_vins_bringup`），根目录 `scripts/vins.sh` 仅调用包内 launch。
+设备、驱动、图像/IMU 话题、外参、运行模式和里程计标签放在 `config/vins/profiles/`，
+内参/畸变模板在 `config/vins/calibration/`；公共算法参数和可替换 ROS 2 后端配置分别为
+`estimator.yaml`、`backend.yaml`。支持 stereo、stereo_imu、mono_imu 配置。
+
+默认 D435 profile 选择左右红外双目、无 IMU，启动模式为 check；内参和右目外参保留 null，
+仅修改确认开关不能启动占位配置。run 模式在完成标定且后端存在后生成原生 OpenCV 配置，
+可按 profile 启动驱动和外部 VINS。monitor 模式提供输入/时间差诊断和有条件的真实里程计转发；
+有效消息保持原有时间戳、坐标标签、位姿、速度和协方差。
+
+统一输出为 `/vins/odometry`，状态为 `/vins/status`；`config/vins_world.yaml` 的默认输入
+及 child frame 已与新接口对齐，`world_coordinates_confirmed` 仍为 false。
+双目无 IMU 的 world 轴向不自动代表重力对齐的 ENU，LiDAR→位姿机体外参仍待实测。
+补充 `record_realsense.sh infrared:=true`，录齐左右红外图及各自内参；原 RGB-D 默认方式不变。
+
+验证：两个相关包构建通过；开启 ROS 节点测试的完整 unittest 回归 190 项通过，无跳过。
+VINS 框架的本机独立 ROS 域集成测试通过：
+`sim/runtime/validation/vins-framework-gki9w0v5/report.json`。
+双目红外录包使用合成输入验证真实 SQLite3 存储、10 个图像/内参话题、静态 TF、Ctrl+C 保存、
+防覆盖和无输入超时，报告为 `sim/runtime/validation/d435-recording-_q5bu9xn/report.json`。
+当前未安装实际 ROS 2 VINS 估计器后端；未进行相机/IMU 标定或 VINS 算法精度与实机测试。
+后续步骤见 `docs/VINS_FRAMEWORK.md`。

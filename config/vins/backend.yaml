@@ -1,0 +1,9 @@
+# A ROS 2 VINS-Fusion port with an OpenCV config-file command-line interface.
+# Install/build a Jazzy-compatible backend separately and source its overlay.
+package: vins
+executable: vins_node
+name: vins_estimator
+namespace: vins_estimator
+arguments: ["{config}"]
+parameters: {}
+remappings: []

@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>ual_px4_control</name>
+  <version>0.1.0</version>
+  <description>UAL PX4 MAVLink/DDS control, independent watchdog and web gateway.</description>
+  <maintainer email="TODO@example.com">TODO</maintainer>
+  <license>TODO</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>ament_cmake_python</buildtool_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>std_srvs</exec_depend>
+  <exec_depend>python3-aiohttp</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

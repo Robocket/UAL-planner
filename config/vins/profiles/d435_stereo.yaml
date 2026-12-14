@@ -1,0 +1,54 @@
+schema_version: 1
+name: d435_stereo
+mode: stereo
+backend: ../backend.yaml
+estimator: ../estimator.yaml
+calibration_confirmed: false
+cameras:
+  - image_topic: /camera/camera/infra1/image_rect_raw
+    camera_info_topic: /camera/camera/infra1/camera_info
+    calibration_file: ../calibration/d435_left.yaml
+    # Stereo-only body is DEFINED to be the left optical frame.
+    body_T_camera: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+  - image_topic: /camera/camera/infra2/image_rect_raw
+    camera_info_topic: /camera/camera/infra2/camera_info
+    calibration_file: ../calibration/d435_right.yaml
+    body_T_camera: null   # Measured right-camera -> left/body transform (metres).
+imu:
+  enabled: false
+  topic: ""
+driver:
+  package: realsense2_camera
+  executable: realsense2_camera_node
+  name: camera
+  namespace: camera
+  parameters:
+    camera_name: camera
+    enable_color: false
+    enable_depth: true
+    enable_infra1: true
+    enable_infra2: true
+    enable_gyro: false
+    enable_accel: false
+    enable_sync: true
+    depth_module.depth_profile: 640x480x30
+    depth_module.infra_profile: 640x480x30
+    depth_module.infra1_format: Y8
+    depth_module.infra2_format: Y8
+    depth_module.emitter_enabled: 0
+odometry:
+  input_topic: /vins_estimator/odometry
+  output_topic: /vins/odometry
+  status_topic: /vins/status
+  world_frame: world
+  body_frame: body
+  camera_frame: camera
+  max_age_sec: 0.5
+  future_tolerance_sec: 0.05
+monitor:
+  input_timeout_sec: 1.0
+  stereo_tolerance_sec: 0.003
+runtime:
+  mode: check
+  start_camera: false
+  use_sim_time: false

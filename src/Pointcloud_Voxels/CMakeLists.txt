@@ -29,9 +29,10 @@ install(PROGRAMS
   DESTINATION lib/${PROJECT_NAME}
 )
 
-# Sources live in the corresponding repository-root directories. Installing
-# them with the algorithm package makes the same launches usable via ros2 launch.
-foreach(asset_dir launch config rviz)
+# Package-owned launch files; shared device profiles and RViz assets stay at root.
+install(DIRECTORY launch DESTINATION share/${PROJECT_NAME}
+  PATTERN "__pycache__" EXCLUDE)
+foreach(asset_dir config rviz)
   install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../../${asset_dir}/"
     DESTINATION share/${PROJECT_NAME}/${asset_dir}
     PATTERN "__pycache__" EXCLUDE

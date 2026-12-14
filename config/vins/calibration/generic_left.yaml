@@ -1,0 +1,6 @@
+model_type: PINHOLE
+camera_name: new_device_left
+image_width: 640
+image_height: 480
+distortion_parameters: {k1: null, k2: null, p1: null, p2: null}
+projection_parameters: {fx: null, fy: null, cx: null, cy: null}

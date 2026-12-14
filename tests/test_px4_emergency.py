@@ -2,7 +2,7 @@ import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "apps"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src' / 'PX4_Control'))
 from px4_web_control.control import Controller
 from px4_web_control.link_watchdog import LinkWatchdog
 from px4_web_control.transport import FreshnessGate
@@ -193,6 +193,19 @@ class FreshnessTest(unittest.TestCase):
         self.packet["action"] = "return_home_hold"
         with self.assertRaises(ValueError):
             self.gate.validate(self.packet)
+
+    def test_removed_transmitter_actions_cannot_enter_the_aircraft_protocol(self):
+        for action in ('rc_enable', 'rc_disable', 'rc_arm', 'rc_disarm',
+                       'rc_input', 'rc_center', 'rc_land'):
+            with self.subTest(action=action), self.assertRaises(ValueError):
+                self.gate.validate({**self.packet, 'action': action})
+        self.assertFalse(self.gate.sequences)
+
+    def test_original_position_actions_remain_public(self):
+        for action in ('takeoff', 'land', 'hold', 'goto', 'manual', 'resume'):
+            with self.subTest(action=action):
+                self.packet['seq'] += 1
+                self.assertEqual(self.gate.validate({**self.packet, 'action': action}), 'a')
 
     def test_gateway_heartbeat_requires_process_identity_and_fresh_challenge(self):
         self.packet["type"] = "gateway_heartbeat"

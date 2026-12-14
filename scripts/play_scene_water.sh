@@ -5,7 +5,7 @@ set -euo pipefail
 PLAY_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 PLAY_REPO_ROOT="$(cd -- "${PLAY_SCRIPT_DIR}/.." && pwd -P)"
 PLAY_JAZZY_SETUP="${ROS_JAZZY_SETUP:-/opt/ros/jazzy/setup.bash}"
-PLAY_LAUNCH="${PLAY_REPO_ROOT}/launch/play_scene_water.launch.py"
+PLAY_LAUNCH="${PLAY_REPO_ROOT}/src/Pointcloud_Voxels/launch/play_scene_water.launch.py"
 
 if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
     printf '%s\n' \
@@ -13,12 +13,12 @@ if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
         '默认循环播放，并打开 RViz 显示图像和点云；Ctrl+C 退出。' \
         '' \
         '示例：' \
-        '  ./play.sh                             # 循环播放并显示' \
-        '  ./play.sh loop:=false                 # 播放一次' \
-        '  ./play.sh rate:=0.5                   # 半速播放' \
-        '  ./play.sh start_offset:=45            # 从第 45 秒开始' \
-        '  ./play.sh start_rviz:=false           # 只回放，不开 RViz' \
-        '  ./play.sh bag:=/absolute/path/to/bag   # 指定其他 ROS 2 bag'
+        '  ./scripts/play_scene_water.sh                             # 循环播放并显示' \
+        '  ./scripts/play_scene_water.sh loop:=false                 # 播放一次' \
+        '  ./scripts/play_scene_water.sh rate:=0.5                   # 半速播放' \
+        '  ./scripts/play_scene_water.sh start_offset:=45            # 从第 45 秒开始' \
+        '  ./scripts/play_scene_water.sh start_rviz:=false           # 只回放，不开 RViz' \
+        '  ./scripts/play_scene_water.sh bag:=/absolute/path/to/bag   # 指定其他 ROS 2 bag'
     exit 0
 fi
 if [[ ! -r "$PLAY_JAZZY_SETUP" ]]; then
