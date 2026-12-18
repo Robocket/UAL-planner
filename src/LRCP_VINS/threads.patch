@@ -1,0 +1,48 @@
+--- a/vins/src/estimator/parameters.cpp
++++ b/vins/src/estimator/parameters.cpp
+@@ -27,6 +27,7 @@
+ double BIAS_GYR_THRESHOLD;
+ double SOLVER_TIME;
+ int NUM_ITERATIONS;
++int VIO_SOLVER_THREADS = 1;
+ int ESTIMATE_EXTRINSIC;
+ int ESTIMATE_TD;
+ int ROLLING_SHUTTER;
+@@ -111,6 +112,9 @@
+         G.z() = fsSettings["g_norm"];
+     }
+ 
++    const auto threads = fsSettings["solver_threads"];
++    VIO_SOLVER_THREADS = threads.empty() ? 1 : static_cast<int>(threads);
++    CV_Assert((threads.empty() || threads.isInt()) && VIO_SOLVER_THREADS > 0);
+     SOLVER_TIME = fsSettings["max_solver_time"];
+     NUM_ITERATIONS = fsSettings["max_num_iterations"];
+     MIN_PARALLAX = fsSettings["keyframe_parallax"];
+--- a/vins/src/estimator/estimator.cpp
++++ b/vins/src/estimator/estimator.cpp
+@@ -1191,7 +1191,8 @@
+         // std::cout << "2" << endl;
+         options.linear_solver_type = ceres::DENSE_SCHUR;
+ 
+-    //options.num_threads = 2;
++    extern int VIO_SOLVER_THREADS;
++    options.num_threads = VIO_SOLVER_THREADS;
+     options.trust_region_strategy_type = ceres::DOGLEG;
+     options.max_num_iterations = NUM_ITERATIONS;
+     //options.use_explicit_schur_complement = true;
+@@ -1206,7 +1207,14 @@
+     TicToc t_solver;
+     ceres::Solver::Summary summary;
+     ceres::Solve(options, &problem, &summary);
+-    //cout << summary.BriefReport() << endl;
++    static bool reported_threads = false;
++    if (!reported_threads || std::getenv("VIO_PROFILE_CERES"))
++    {
++        std::fprintf(stderr, "UAL Ceres used=%d solve_ms=%.3f iterations=%zu\n",
++                     summary.num_threads_used, 1000.0 * summary.total_time_in_seconds,
++                     summary.iterations.size());
++        reported_threads = true;
++    }
+     ROS_DEBUG("Iterations : %d", static_cast<int>(summary.iterations.size()));
+     //printf("solver costs: %f \n", t_solver.toc());
+ 

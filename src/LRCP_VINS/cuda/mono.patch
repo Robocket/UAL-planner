@@ -1,0 +1,156 @@
+--- feature_tracker.cpp
++++ feature_tracker.cpp
+@@ -10,6 +10,7 @@
+  *******************************************************/
+ 
+ #include "feature_tracker.h"
++#include "cuda_flow.hpp"
+ 
+ bool FeatureTracker::inBorder(const cv::Point2f &pt)
+ {
+@@ -122,135 +123,8 @@
+     if (prev_pts.size() > 0)
+     {
+         vector<uchar> status;
+-        if(!USE_GPU_ACC_FLOW)
+-        {
+-            TicToc t_o;
+-            
+-            vector<float> err;
+-            if(hasPrediction)
+-            {
+-                cur_pts = predict_pts;
+-                cv::calcOpticalFlowPyrLK(prev_img, cur_img, prev_pts, cur_pts, status, err, cv::Size(21, 21), 1, 
+-                cv::TermCriteria(cv::TermCriteria::COUNT+cv::TermCriteria::EPS, 30, 0.01), cv::OPTFLOW_USE_INITIAL_FLOW);
+-                
+-                int succ_num = 0;
+-                for (size_t i = 0; i < status.size(); i++)
+-                {
+-                    if (status[i])
+-                        succ_num++;
+-                }
+-                if (succ_num < 10)
+-                cv::calcOpticalFlowPyrLK(prev_img, cur_img, prev_pts, cur_pts, status, err, cv::Size(21, 21), 3);
+-            }
+-            else
+-                cv::calcOpticalFlowPyrLK(prev_img, cur_img, prev_pts, cur_pts, status, err, cv::Size(21, 21), 3);
+-            // reverse check
+-            if(FLOW_BACK)
+-            {
+-                vector<uchar> reverse_status;
+-                vector<cv::Point2f> reverse_pts = prev_pts;
+-                cv::calcOpticalFlowPyrLK(cur_img, prev_img, cur_pts, reverse_pts, reverse_status, err, cv::Size(21, 21), 1, 
+-                cv::TermCriteria(cv::TermCriteria::COUNT+cv::TermCriteria::EPS, 30, 0.01), cv::OPTFLOW_USE_INITIAL_FLOW);
+-                //cv::calcOpticalFlowPyrLK(cur_img, prev_img, cur_pts, reverse_pts, reverse_status, err, cv::Size(21, 21), 3); 
+-                for(size_t i = 0; i < status.size(); i++)
+-                {
+-                    if(status[i] && reverse_status[i] && distance(prev_pts[i], reverse_pts[i]) <= 0.5)
+-                    {
+-                        status[i] = 1;
+-                    }
+-                    else
+-                        status[i] = 0;
+-                }
+-            }
+-            // printf("temporal optical flow costs: %fms\n", t_o.toc());
+-        }
+-#ifdef GPU_MODE
+-        else
+-        {
+-            TicToc t_og;
+-            cv::cuda::GpuMat prev_gpu_img(prev_img);
+-            cv::cuda::GpuMat cur_gpu_img(cur_img);
+-            cv::cuda::GpuMat prev_gpu_pts(prev_pts);
+-            cv::cuda::GpuMat cur_gpu_pts(cur_pts);
+-            cv::cuda::GpuMat gpu_status;
+-            if(hasPrediction)
+-            {
+-                cur_gpu_pts = cv::cuda::GpuMat(predict_pts);
+-                cv::Ptr<cv::cuda::SparsePyrLKOpticalFlow> d_pyrLK_sparse = cv::cuda::SparsePyrLKOpticalFlow::create(
+-                cv::Size(21, 21), 1, 30, true);
+-                d_pyrLK_sparse->calc(prev_gpu_img, cur_gpu_img, prev_gpu_pts, cur_gpu_pts, gpu_status);
+-                
+-                vector<cv::Point2f> tmp_cur_pts(cur_gpu_pts.cols);
+-                cur_gpu_pts.download(tmp_cur_pts);
+-                cur_pts = tmp_cur_pts;
+-
+-                vector<uchar> tmp_status(gpu_status.cols);
+-                gpu_status.download(tmp_status);
+-                status = tmp_status;
+-
+-                int succ_num = 0;
+-                for (size_t i = 0; i < tmp_status.size(); i++)
+-                {
+-                    if (tmp_status[i])
+-                        succ_num++;
+-                }
+-                if (succ_num < 10)
+-                {
+-                    cv::Ptr<cv::cuda::SparsePyrLKOpticalFlow> d_pyrLK_sparse = cv::cuda::SparsePyrLKOpticalFlow::create(
+-                    cv::Size(21, 21), 3, 30, false);
+-                    d_pyrLK_sparse->calc(prev_gpu_img, cur_gpu_img, prev_gpu_pts, cur_gpu_pts, gpu_status);
+-
+-                    vector<cv::Point2f> tmp1_cur_pts(cur_gpu_pts.cols);
+-                    cur_gpu_pts.download(tmp1_cur_pts);
+-                    cur_pts = tmp1_cur_pts;
+-
+-                    vector<uchar> tmp1_status(gpu_status.cols);
+-                    gpu_status.download(tmp1_status);
+-                    status = tmp1_status;
+-                }
+-            }
+-            else
+-            {
+-                cv::Ptr<cv::cuda::SparsePyrLKOpticalFlow> d_pyrLK_sparse = cv::cuda::SparsePyrLKOpticalFlow::create(
+-                cv::Size(21, 21), 3, 30, false);
+-                d_pyrLK_sparse->calc(prev_gpu_img, cur_gpu_img, prev_gpu_pts, cur_gpu_pts, gpu_status);
+-
+-                vector<cv::Point2f> tmp1_cur_pts(cur_gpu_pts.cols);
+-                cur_gpu_pts.download(tmp1_cur_pts);
+-                cur_pts = tmp1_cur_pts;
+-
+-                vector<uchar> tmp1_status(gpu_status.cols);
+-                gpu_status.download(tmp1_status);
+-                status = tmp1_status;
+-            }
+-            if(FLOW_BACK)
+-            {
+-                cv::cuda::GpuMat reverse_gpu_status;
+-                cv::cuda::GpuMat reverse_gpu_pts = prev_gpu_pts;
+-                cv::Ptr<cv::cuda::SparsePyrLKOpticalFlow> d_pyrLK_sparse = cv::cuda::SparsePyrLKOpticalFlow::create(
+-                cv::Size(21, 21), 1, 30, true);
+-                d_pyrLK_sparse->calc(cur_gpu_img, prev_gpu_img, cur_gpu_pts, reverse_gpu_pts, reverse_gpu_status);
+-
+-                vector<cv::Point2f> reverse_pts(reverse_gpu_pts.cols);
+-                reverse_gpu_pts.download(reverse_pts);
+-
+-                vector<uchar> reverse_status(reverse_gpu_status.cols);
+-                reverse_gpu_status.download(reverse_status);
+-
+-                for(size_t i = 0; i < status.size(); i++)
+-                {
+-                    if(status[i] && reverse_status[i] && distance(prev_pts[i], reverse_pts[i]) <= 0.5)
+-                    {
+-                        status[i] = 1;
+-                    }
+-                    else
+-                        status[i] = 0;
+-                }
+-            }
+-            // printf("gpu temporal optical flow costs: %f ms\n",t_og.toc());
+-        }
+-#endif
+-    
++        ualCudaTrack(prev_img, cur_img, prev_pts, cur_pts, status,
++                     hasPrediction ? &predict_pts : nullptr, FLOW_BACK);
+         for (int i = 0; i < int(cur_pts.size()); i++)
+             if (status[i] && !inBorder(cur_pts[i]))
+                 status[i] = 0;
+@@ -535,5 +409,7 @@
+ void FeatureTracker::readIntrinsicParameter(const vector<string> &calib_file)
+ {
++    CV_Assert(calib_file.size() == 1);
++    ualCudaInit();
+     for (size_t i = 0; i < calib_file.size(); i++)
+     {
+         ROS_INFO("reading paramerter of camera %s", calib_file[i].c_str());

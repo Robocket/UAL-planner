@@ -1,0 +1,265 @@
+diff --git a/vins/src/estimator/estimator.cpp b/vins/src/estimator/estimator.cpp
+index 53ee2b8..a8cc9e4 100755
+--- a/vins/src/estimator/estimator.cpp
++++ b/vins/src/estimator/estimator.cpp
+@@ -283,7 +283,7 @@ bool Estimator::IMUAvailable(double t)
+ 
+ void Estimator::processMeasurements()
+ {
+-    while (1)
++    while (rclcpp::ok())
+     {
+         // cout << "[processMeasurements]  loop - start" << endl;
+ 
+@@ -297,6 +297,7 @@ void Estimator::processMeasurements()
+             // std::cout << "t0: " << std::fixed << curTime << std::endl;
+             while(1)
+             {
++                if (!rclcpp::ok()) return;
+                 if ((!USE_IMU  || IMUAvailable(feature.first + td)))
+                     break;
+                 else
+@@ -1068,7 +1069,7 @@ void Estimator::optimization()
+     //ceres::LossFunction* loss_function = new ceres::HuberLoss(1.0);
+     for (int i = 0; i < frame_count + 1; i++)
+     {
+-        ceres::LocalParameterization *local_parameterization = new PoseLocalParameterization();
++        ceres::Manifold *local_parameterization = new PoseLocalParameterization();
+         problem.AddParameterBlock(para_Pose[i], SIZE_POSE, local_parameterization);
+         if(USE_IMU)
+             problem.AddParameterBlock(para_SpeedBias[i], SIZE_SPEEDBIAS);
+@@ -1078,7 +1079,7 @@ void Estimator::optimization()
+ 
+     for (int i = 0; i < NUM_OF_CAM; i++)
+     {
+-        ceres::LocalParameterization *local_parameterization = new PoseLocalParameterization();
++        ceres::Manifold *local_parameterization = new PoseLocalParameterization();
+         problem.AddParameterBlock(para_Ex_Pose[i], SIZE_POSE, local_parameterization);
+         if ((ESTIMATE_EXTRINSIC && frame_count == WINDOW_SIZE && Vs[0].norm() > 0.2) || openExEstimation)
+         {
+diff --git a/vins/src/factor/pose_local_parameterization.cpp b/vins/src/factor/pose_local_parameterization.cpp
+index a639781..ba245d3 100755
+--- a/vins/src/factor/pose_local_parameterization.cpp
++++ b/vins/src/factor/pose_local_parameterization.cpp
+@@ -26,7 +26,7 @@ bool PoseLocalParameterization::Plus(const double *x, const double *delta, doubl
+ 
+     return true;
+ }
+-bool PoseLocalParameterization::ComputeJacobian(const double *x, double *jacobian) const
++bool PoseLocalParameterization::PlusJacobian(const double *x, double *jacobian) const
+ {
+     Eigen::Map<Eigen::Matrix<double, 7, 6, Eigen::RowMajor>> j(jacobian);
+     j.topRows<6>().setIdentity();
+diff --git a/vins/src/factor/pose_local_parameterization.h b/vins/src/factor/pose_local_parameterization.h
+index d4c8d19..a5f32c8 100755
+--- a/vins/src/factor/pose_local_parameterization.h
++++ b/vins/src/factor/pose_local_parameterization.h
+@@ -13,10 +13,23 @@
+ #include <ceres/ceres.h>
+ #include "../utility/utility.h"
+ 
+-class PoseLocalParameterization : public ceres::LocalParameterization
++class PoseLocalParameterization : public ceres::Manifold
+ {
+     virtual bool Plus(const double *x, const double *delta, double *x_plus_delta) const;
+-    virtual bool ComputeJacobian(const double *x, double *jacobian) const;
+-    virtual int GlobalSize() const { return 7; };
+-    virtual int LocalSize() const { return 6; };
++    virtual bool PlusJacobian(const double *x, double *jacobian) const;
++    virtual int AmbientSize() const { return 7; };
++    virtual int TangentSize() const { return 6; };
++    bool Minus(const double *y, const double *x, double *out) const override {
++        Eigen::Map<Eigen::Vector3d> dp(out), dr(out+3);
++        dp = Eigen::Map<const Eigen::Vector3d>(y)-Eigen::Map<const Eigen::Vector3d>(x);
++        auto q = Eigen::Map<const Eigen::Quaterniond>(x+3).conjugate()*Eigen::Map<const Eigen::Quaterniond>(y+3);
++        if (std::abs(q.w()) < 1e-12) return false;
++        dr = 2*q.vec()/q.w();
++        return true;
++    }
++    bool MinusJacobian(const double *, double *out) const override {
++        Eigen::Map<Eigen::Matrix<double,6,7,Eigen::RowMajor>> j(out);
++        j.setIdentity();
++        return true;
++    }
+ };
+diff --git a/vins/src/initial/initial_sfm.cpp b/vins/src/initial/initial_sfm.cpp
+index a23c01d..7f455e7 100755
+--- a/vins/src/initial/initial_sfm.cpp
++++ b/vins/src/initial/initial_sfm.cpp
+@@ -242,7 +242,7 @@ bool GlobalSFM::construct(int frame_num, Quaterniond* q, Vector3d* T, int l,
+ */
+ 	//full BA
+ 	ceres::Problem problem;
+-	ceres::LocalParameterization* local_parameterization = new ceres::QuaternionParameterization();
++	ceres::Manifold* local_parameterization = new ceres::QuaternionManifold();
+ 	//cout << " begin full BA " << endl;
+ 	for (int i = 0; i < frame_num; i++)
+ 	{
+diff --git a/vins/src/rosNodeTest.cpp b/vins/src/rosNodeTest.cpp
+index 813da9e..8521a93 100755
+--- a/vins/src/rosNodeTest.cpp
++++ b/vins/src/rosNodeTest.cpp
+@@ -15,7 +15,7 @@
+ #include <thread>
+ #include <mutex>
+ #include <rclcpp/rclcpp.hpp>
+-#include <cv_bridge/cv_bridge.h>
++#include <cv_bridge/cv_bridge.hpp>
+ #include <opencv2/opencv.hpp>
+ #include "estimator/estimator.h"
+ #include "estimator/parameters.h"
+@@ -23,10 +23,10 @@
+ 
+ Estimator estimator;
+ 
+-queue<sensor_msgs::msg::Imu::ConstPtr> imu_buf;
+-queue<sensor_msgs::msg::PointCloud::ConstPtr> feature_buf;
+-queue<sensor_msgs::msg::Image::ConstPtr> img0_buf;
+-queue<sensor_msgs::msg::Image::ConstPtr> img1_buf;
++queue<sensor_msgs::msg::Imu::ConstSharedPtr> imu_buf;
++queue<sensor_msgs::msg::PointCloud::ConstSharedPtr> feature_buf;
++queue<sensor_msgs::msg::Image::ConstSharedPtr> img0_buf;
++queue<sensor_msgs::msg::Image::ConstSharedPtr> img1_buf;
+ std::mutex m_buf;
+ 
+ // header: 1403715278
+@@ -48,32 +48,20 @@ void img1_callback(const sensor_msgs::msg::Image::SharedPtr img_msg)
+ 
+ 
+ // cv::Mat getImageFromMsg(const sensor_msgs::msg::Image::SharedPtr img_msg)
+-cv::Mat getImageFromMsg(const sensor_msgs::msg::Image::ConstPtr &img_msg)
++cv::Mat getImageFromMsg(const sensor_msgs::msg::Image::ConstSharedPtr &img_msg)
+ {
+-    cv_bridge::CvImageConstPtr ptr;
+-    if (img_msg->encoding == "8UC1")
+-    {
+-        sensor_msgs::msg::Image img;
+-        img.header = img_msg->header;
+-        img.height = img_msg->height;
+-        img.width = img_msg->width;
+-        img.is_bigendian = img_msg->is_bigendian;
+-        img.step = img_msg->step;
+-        img.data = img_msg->data;
+-        img.encoding = "mono8";
+-        ptr = cv_bridge::toCvCopy(img, sensor_msgs::image_encodings::MONO8);
+-    }
+-    else
+-        ptr = cv_bridge::toCvCopy(img_msg, sensor_msgs::image_encodings::MONO8);
+-
+-    cv::Mat img = ptr->image.clone();
+-    return img;
++    if (img_msg->encoding != "mono8" || img_msg->width != 1280 ||
++        img_msg->height != 720 || img_msg->step < 1280 ||
++        img_msg->data.size() != size_t(img_msg->step) * img_msg->height)
++        throw std::runtime_error("Expected 1280x720 mono8");
++    return cv::Mat(img_msg->height, img_msg->width, CV_8UC1,
++                   const_cast<uint8_t *>(img_msg->data.data()), img_msg->step).clone();
+ }
+ 
+ // extract images with same timestamp from two topics
+ void sync_process()
+ {
+-    while(1)
++    while(rclcpp::ok())
+     {
+         if(STEREO)
+         {
+@@ -286,6 +274,11 @@ int main(int argc, char **argv)
+ 
+     std::thread sync_thread{sync_process};
+     rclcpp::spin(n);
++    sync_thread.join();
++    if (estimator.processThread.joinable()) estimator.processThread.join();
++    MULTIPLE_THREAD = 0;
++    extern void releasePublishers();
++    releasePublishers();
+ 
+     return 0;
+ }
+diff --git a/vins/src/utility/visualization.cpp b/vins/src/utility/visualization.cpp
+index 9ddd41f..a2e71cc 100755
+--- a/vins/src/utility/visualization.cpp
++++ b/vins/src/utility/visualization.cpp
+@@ -84,8 +84,16 @@ void pubTrackImage(const cv::Mat &imgTrack, const double t)
+     header.stamp.nanosec = nsec_ts;
+ 
+     // sensor_msgs::msg::ImagePtr 
+-    sensor_msgs::msg::Image::SharedPtr imgTrackMsg = cv_bridge::CvImage(header, "bgr8", imgTrack).toImageMsg();
+-    pub_image_track->publish(*imgTrackMsg);
++    sensor_msgs::msg::Image msg;
++    msg.header = header;
++    msg.encoding = "bgr8";
++    msg.width = imgTrack.cols;
++    msg.height = imgTrack.rows;
++    msg.step = 3 * msg.width;
++    msg.data.resize(msg.height * msg.step);
++    for (int i = 0; i < imgTrack.rows; ++i)
++        std::memcpy(msg.data.data()+i*msg.step, imgTrack.ptr(i), msg.step);
++    pub_image_track->publish(msg);
+ }
+ 
+ 
+@@ -139,7 +147,7 @@ void pubOdometry(const Estimator &estimator, const std_msgs::msg::Header &header
+         nav_msgs::msg::Odometry odometry;
+         odometry.header = header;
+         odometry.header.frame_id = "world";
+-        odometry.child_frame_id = "world";
++        odometry.child_frame_id = "body";
+         Quaterniond tmp_Q;
+         tmp_Q = Quaterniond(estimator.Rs[WINDOW_SIZE]);
+         odometry.pose.pose.position.x = estimator.Ps[WINDOW_SIZE].x();
+@@ -149,9 +157,9 @@ void pubOdometry(const Estimator &estimator, const std_msgs::msg::Header &header
+         odometry.pose.pose.orientation.y = tmp_Q.y();
+         odometry.pose.pose.orientation.z = tmp_Q.z();
+         odometry.pose.pose.orientation.w = tmp_Q.w();
+-        odometry.twist.twist.linear.x = estimator.Vs[WINDOW_SIZE].x();
+-        odometry.twist.twist.linear.y = estimator.Vs[WINDOW_SIZE].y();
+-        odometry.twist.twist.linear.z = estimator.Vs[WINDOW_SIZE].z();
++        odometry.twist.twist.linear.x = (estimator.Rs[WINDOW_SIZE].transpose() * estimator.Vs[WINDOW_SIZE]).x();
++        odometry.twist.twist.linear.y = (estimator.Rs[WINDOW_SIZE].transpose() * estimator.Vs[WINDOW_SIZE]).y();
++        odometry.twist.twist.linear.z = (estimator.Rs[WINDOW_SIZE].transpose() * estimator.Vs[WINDOW_SIZE]).z();
+         pub_odometry->publish(odometry);
+ 
+         geometry_msgs::msg::PoseStamped pose_stamped;
+@@ -166,7 +174,7 @@ void pubOdometry(const Estimator &estimator, const std_msgs::msg::Header &header
+         // write result to file
+         ofstream foutC(VINS_RESULT_PATH, ios::app);
+         foutC.setf(ios::fixed, ios::floatfield);
+-        foutC.precision(0);
++        foutC.precision(9);
+         foutC << header.stamp.sec + header.stamp.nanosec * (1e-9) << ",";
+         foutC.precision(5);
+         foutC << estimator.Ps[WINDOW_SIZE].x() << ","
+@@ -539,3 +547,19 @@ void pubKeyframe(const Estimator &estimator)
+         pub_keyframe_point->publish(point_cloud);
+     }
+ }
++
++void releasePublishers()
++{
++    pub_odometry.reset();
++    pub_latest_odometry.reset();
++    pub_path.reset();
++    pub_point_cloud.reset();
++    pub_margin_cloud.reset();
++    pub_key_poses.reset();
++    pub_camera_pose.reset();
++    pub_camera_pose_visual.reset();
++    pub_keyframe_pose.reset();
++    pub_keyframe_point.reset();
++    pub_extrinsic.reset();
++    pub_image_track.reset();
++}
+diff --git a/vins/src/utility/visualization.h b/vins/src/utility/visualization.h
+index ab31748..d24fc99 100755
+--- a/vins/src/utility/visualization.h
++++ b/vins/src/utility/visualization.h
+@@ -18,7 +18,7 @@
+ #include <sensor_msgs/msg/image.hpp>
+ // #include <sensor_msgs/image_encodings.h>
+ #include "image_encodings.hpp"
+-#include <cv_bridge/cv_bridge.h>
++#include <cv_bridge/cv_bridge.hpp>
+ #include <nav_msgs/msg/path.hpp>
+ #include <nav_msgs/msg/odometry.hpp>
+ #include <geometry_msgs/msg/point_stamped.h>

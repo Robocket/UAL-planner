@@ -1,0 +1,39 @@
+processing_divisor: 2
+optimization_stride: 2
+# Set to null to restore the original drawing-based seed below.
+live_extrinsic: lrcp-live-c6kqa2xp.yaml
+# Optical axes right/down/out. Body FLU. Assume image top towards nose.
+tilt_from_down_deg: 25
+image_roll_deg: 0
+# Placeholder lever arm in metres, from FC IMU to optical centre.
+# 48 mm is the camera BACK height above the plate, not this translation.
+body_translation_m: [0.10, 0.0, 0.05]
+camera: /dev/v4l/by-id/usb-LRCP_USB2.0_LRCP_USB2.0_SN0001-video-index0
+serial: /dev/serial/by-id/usb-Auterion_PX4_FMU_v6C.x_0-if00
+settings:
+  imu: 1
+  num_of_cam: 1
+  imu_topic: /vio/imu
+  image0_topic: /vio/image
+  cam0_calib: camera.yaml
+  image_width: 1280
+  image_height: 720
+  estimate_extrinsic: 1
+  estimate_td: 1
+  td: 0.0
+  multiple_thread: 1
+  max_cnt: 150
+  min_dist: 30
+  F_threshold: 1.0
+  show_track: 0
+  flow_back: 1
+  max_solver_time: 0.04
+  solver_threads: 1
+  max_num_iterations: 8
+  keyframe_parallax: 10.0
+  # Starting noise parameters only. Measure on the actual IMU.
+  acc_n: 0.1
+  gyr_n: 0.01
+  acc_w: 0.001
+  gyr_w: 0.0001
+  g_norm: 9.81

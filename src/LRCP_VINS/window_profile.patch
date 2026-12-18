@@ -1,0 +1,13 @@
+--- a/vins/src/estimator/estimator.cpp
++++ b/vins/src/estimator/estimator.cpp
+@@ -1416,6 +1416,10 @@
+             
+         }
+     }
++    if (std::getenv("VIO_PROFILE_CERES"))
++        std::fprintf(stderr, "UAL window=%d old=%d margin_ms=%.3f\n",
++                     WINDOW_SIZE, int(marginalization_flag == MARGIN_OLD),
++                     t_whole_marginalization.toc());
+     //printf("whole marginalization costs: %f \n", t_whole_marginalization.toc());
+     //printf("whole time for ceres: %f \n", t_whole.toc());
+ }

@@ -1,0 +1,291 @@
+--- a/vins/src/estimator/parameters.h
++++ b/vins/src/estimator/parameters.h
+@@ -26,5 +26,8 @@
+ 
+ const double FOCAL_LENGTH = 460.0;
+-const int WINDOW_SIZE = 10;
++#ifndef UAL_WINDOW_SIZE
++#define UAL_WINDOW_SIZE 10
++#endif
++const int WINDOW_SIZE = UAL_WINDOW_SIZE;
+ const int NUM_OF_F = 1000;
+ //#define UNIT_SPHERE_ERROR
+--- a/vins/src/factor/imu_factor.h
++++ b/vins/src/factor/imu_factor.h
+@@ -28,5 +28,7 @@
+   public:
+     IMUFactor() = delete;
+-    IMUFactor(IntegrationBase* _pre_integration):pre_integration(_pre_integration)
++    IMUFactor(IntegrationBase* _pre_integration):pre_integration(_pre_integration),
++        sqrt_info(Eigen::LLT<Eigen::Matrix<double, 15, 15>>(
++            _pre_integration->covariance.inverse()).matrixL().transpose())
+     {
+     }
+@@ -76,6 +78,5 @@
+                                             Pj, Qj, Vj, Baj, Bgj);
+ 
+-        Eigen::Matrix<double, 15, 15> sqrt_info = Eigen::LLT<Eigen::Matrix<double, 15, 15>>(pre_integration->covariance.inverse()).matrixL().transpose();
+-        //sqrt_info.setIdentity();
++
+         residual = sqrt_info * residual;
+ 
+@@ -199,4 +200,6 @@
+     //void checkJacobian(double **parameters);
+     IntegrationBase* pre_integration;
++    // A new factor is constructed per solve. No repropagation inside Evaluate.
++    const Eigen::Matrix<double, 15, 15> sqrt_info;
+ 
+ };
+--- a/vins/src/factor/marginalization_factor.cpp
++++ b/vins/src/factor/marginalization_factor.cpp
+@@ -14,5 +14,5 @@
+     residuals.resize(cost_function->num_residuals());
+ 
+-    std::vector<int> block_sizes = cost_function->parameter_block_sizes();
++    const auto& block_sizes = cost_function->parameter_block_sizes();
+     raw_jacobians = new double *[block_sizes.size()];
+     jacobians.resize(block_sizes.size());
+@@ -71,4 +71,9 @@
+         for (int i = 0; i < static_cast<int>(parameter_blocks.size()); i++)
+         {
++            if (alpha_sq_norm_ == 0.0)
++            {
++                jacobians[i] *= sqrt_rho1_;
++                continue;
++            }
+             jacobians[i] = sqrt_rho1_ * (jacobians[i] - alpha_sq_norm_ * residuals * (residuals.transpose() * jacobians[i]));
+         }
+@@ -84,5 +89,5 @@
+     for (auto it = parameter_block_data.begin(); it != parameter_block_data.end(); ++it)
+     {
+-        delete it->second;
++        delete[] it->second;
+         it->second = nullptr;
+     }
+@@ -97,4 +102,5 @@
+         factors[i]->cost_function = nullptr;
+ 
++        delete factors[i];
+         factors[i] = nullptr;
+     }
+@@ -106,5 +112,5 @@
+ 
+     std::vector<double *> &parameter_blocks = residual_block_info->parameter_blocks;
+-    std::vector<int> parameter_block_sizes = residual_block_info->cost_function->parameter_block_sizes();
++    const auto& parameter_block_sizes = residual_block_info->cost_function->parameter_block_sizes();
+ 
+     for (int i = 0; i < static_cast<int>(residual_block_info->parameter_blocks.size()); i++)
+@@ -128,5 +134,5 @@
+         it->Evaluate();
+ 
+-        std::vector<int> block_sizes = it->cost_function->parameter_block_sizes();
++        const auto& block_sizes = it->cost_function->parameter_block_sizes();
+         for (int i = 0; i < static_cast<int>(block_sizes.size()); i++)
+         {
+@@ -164,5 +170,5 @@
+             if (size_i == 7)
+                 size_i = 6;
+-            Eigen::MatrixXd jacobian_i = it->jacobians[i].leftCols(size_i);
++            const auto jacobian_i = it->jacobians[i].leftCols(size_i);
+             for (int j = i; j < static_cast<int>(it->parameter_blocks.size()); j++)
+             {
+@@ -171,14 +177,14 @@
+                 if (size_j == 7)
+                     size_j = 6;
+-                Eigen::MatrixXd jacobian_j = it->jacobians[j].leftCols(size_j);
++                const auto jacobian_j = it->jacobians[j].leftCols(size_j);
+                 if (i == j)
+-                    p->A.block(idx_i, idx_j, size_i, size_j) += jacobian_i.transpose() * jacobian_j;
++                    p->A.block(idx_i, idx_j, size_i, size_j).noalias() += jacobian_i.transpose() * jacobian_j;
+                 else
+                 {
+-                    p->A.block(idx_i, idx_j, size_i, size_j) += jacobian_i.transpose() * jacobian_j;
++                    p->A.block(idx_i, idx_j, size_i, size_j).noalias() += jacobian_i.transpose() * jacobian_j;
+                     p->A.block(idx_j, idx_i, size_j, size_i) = p->A.block(idx_i, idx_j, size_i, size_j).transpose();
+                 }
+             }
+-            p->b.segment(idx_i, size_i) += jacobian_i.transpose() * it->residuals;
++            p->b.segment(idx_i, size_i).noalias() += jacobian_i.transpose() * it->residuals;
+         }
+     }
+@@ -215,90 +221,81 @@
+     }
+ 
+-    TicToc t_summing;
+     Eigen::MatrixXd A(pos, pos);
+     Eigen::VectorXd b(pos);
+-    A.setZero();
+-    b.setZero();
+-    /*
+-    for (auto it : factors)
+-    {
+-        for (int i = 0; i < static_cast<int>(it->parameter_blocks.size()); i++)
+-        {
+-            int idx_i = parameter_block_idx[reinterpret_cast<long>(it->parameter_blocks[i])];
+-            int size_i = localSize(parameter_block_size[reinterpret_cast<long>(it->parameter_blocks[i])]);
+-            Eigen::MatrixXd jacobian_i = it->jacobians[i].leftCols(size_i);
+-            for (int j = i; j < static_cast<int>(it->parameter_blocks.size()); j++)
+-            {
+-                int idx_j = parameter_block_idx[reinterpret_cast<long>(it->parameter_blocks[j])];
+-                int size_j = localSize(parameter_block_size[reinterpret_cast<long>(it->parameter_blocks[j])]);
+-                Eigen::MatrixXd jacobian_j = it->jacobians[j].leftCols(size_j);
+-                if (i == j)
+-                    A.block(idx_i, idx_j, size_i, size_j) += jacobian_i.transpose() * jacobian_j;
+-                else
+-                {
+-                    A.block(idx_i, idx_j, size_i, size_j) += jacobian_i.transpose() * jacobian_j;
+-                    A.block(idx_j, idx_i, size_j, size_i) = A.block(idx_i, idx_j, size_i, size_j).transpose();
+-                }
+-            }
+-            b.segment(idx_i, size_i) += jacobian_i.transpose() * it->residuals;
+-        }
+-    }
+-    ROS_INFO("summing up costs %f ms", t_summing.toc());
+-    */
+-    //multi thread
+-
+-
+-    TicToc t_thread_summing;
+-    pthread_t tids[NUM_THREADS];
+-    ThreadsStruct threadsstruct[NUM_THREADS];
+-    int i = 0;
+-    for (auto it : factors)
+-    {
+-        threadsstruct[i].sub_factors.push_back(it);
+-        i++;
+-        i = i % NUM_THREADS;
+-    }
+-    for (int i = 0; i < NUM_THREADS; i++)
+-    {
+-        TicToc zero_matrix;
+-        threadsstruct[i].A = Eigen::MatrixXd::Zero(pos,pos);
+-        threadsstruct[i].b = Eigen::VectorXd::Zero(pos);
+-        threadsstruct[i].parameter_block_size = parameter_block_size;
+-        threadsstruct[i].parameter_block_idx = parameter_block_idx;
+-        int ret = pthread_create( &tids[i], NULL, ThreadsConstructA ,(void*)&(threadsstruct[i]));
+-        if (ret != 0)
+-        {
+-            ROS_WARN("pthread_create error");
+-            // ROS_BREAK();
+-        }
+-    }
+-    for( int i = NUM_THREADS - 1; i >= 0; i--)  
+-    {
+-        pthread_join( tids[i], NULL ); 
+-        A += threadsstruct[i].A;
+-        b += threadsstruct[i].b;
+-    }
+-    //ROS_DEBUG("thread summing up costs %f ms", t_thread_summing.toc());
+-    //ROS_INFO("A diff %f , b diff %f ", (A - tmp_A).sum(), (b - tmp_b).sum());
+-
+-
+-    //TODO
++    if (factors.size() == 1)
++    {
++        // Dropping the penultimate pose normally involves only the dense prior.
++        // Assemble in elimination order, omitting each pose's ambient column.
++        const auto& f = *factors.front();
++        Eigen::MatrixXd J = Eigen::MatrixXd::Zero(f.residuals.size(), pos);
++        for (size_t i = 0; i < f.parameter_blocks.size(); ++i)
++        {
++            const long addr = reinterpret_cast<long>(f.parameter_blocks[i]);
++            const int width = localSize(parameter_block_size.at(addr));
++            J.middleCols(parameter_block_idx.at(addr), width) += f.jacobians[i].leftCols(width);
++        }
++        A.noalias() = J.transpose() * J;
++        b.noalias() = J.transpose() * f.residuals;
++    }
++    else
++    {
++        // Run one partition on this thread. Avoid launching idle workers.
++        const int count = std::min<int>(NUM_THREADS, factors.size());
++        ThreadsStruct parts[NUM_THREADS];
++        pthread_t tids[NUM_THREADS];
++        bool started[NUM_THREADS] = {};
++        for (size_t i = 0; i < factors.size(); ++i)
++            parts[i % count].sub_factors.push_back(factors[i]);
++        for (int i = 0; i < count; ++i)
++        {
++            parts[i].A.setZero(pos, pos);
++            parts[i].b.setZero(pos);
++            parts[i].parameter_block_size = parameter_block_size;
++            parts[i].parameter_block_idx = parameter_block_idx;
++            started[i] = i + 1 < count &&
++                pthread_create(&tids[i], nullptr, ThreadsConstructA, &parts[i]) == 0;
++            if (!started[i])
++                ThreadsConstructA(&parts[i]);
++        }
++        A.swap(parts[count-1].A);
++        b.swap(parts[count-1].b);
++        for (int i = count - 2; i >= 0; --i)
++        {
++            if (started[i]) pthread_join(tids[i], nullptr);
++            A += parts[i].A;
++            b += parts[i].b;
++        }
++    }
++
+     Eigen::MatrixXd Amm = 0.5 * (A.block(0, 0, m, m) + A.block(0, 0, m, m).transpose());
+-    Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> saes(Amm);
+-
+-    //ROS_ASSERT_MSG(saes.eigenvalues().minCoeff() >= -1e-4, "min eigenvalue %f", saes.eigenvalues().minCoeff());
+-
+-    Eigen::MatrixXd Amm_inv = saes.eigenvectors() * Eigen::VectorXd((saes.eigenvalues().array() > eps).select(saes.eigenvalues().array().inverse(), 0)).asDiagonal() * saes.eigenvectors().transpose();
+-    //printf("error1: %f\n", (Amm * Amm_inv - Eigen::MatrixXd::Identity(m, m)).sum());
+-
+-    Eigen::VectorXd bmm = b.segment(0, m);
+-    Eigen::MatrixXd Amr = A.block(0, m, m, n);
+-    Eigen::MatrixXd Arm = A.block(m, 0, n, m);
+-    Eigen::MatrixXd Arr = A.block(m, m, n, n);
+-    Eigen::VectorXd brr = b.segment(m, n);
+-    A = Arr - Arm * Amm_inv * Amr;
+-    b = brr - Arm * Amm_inv * bmm;
+-
+-    Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> saes2(A);
++    // A shifted Cholesky is a cheap test that all eigenvalues exceed
++    // the original cutoff. Solve the *unshifted* system only in that case.
++    const double guard = eps + 32.0 * m * Eigen::NumTraits<double>::epsilon()
++                            * Amm.cwiseAbs().maxCoeff();
++    Eigen::MatrixXd probe = Amm;
++    probe.diagonal().array() -= guard;
++    Eigen::LLT<Eigen::MatrixXd> chol(probe);
++    bool full_rank = chol.info() == Eigen::Success;
++    if (full_rank)
++    {
++        chol.compute(Amm);
++        full_rank = chol.info() == Eigen::Success;
++    }
++    Eigen::MatrixXd gain;
++    if (full_rank)
++        gain = chol.solve(A.bottomLeftCorner(n,m).transpose()).transpose();
++    else
++    {
++        Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> eig(Amm);
++        const Eigen::VectorXd inv = (eig.eigenvalues().array() > eps)
++                                      .select(eig.eigenvalues().array().inverse(), 0);
++        gain = A.bottomLeftCorner(n,m) * eig.eigenvectors()
++               * inv.asDiagonal() * eig.eigenvectors().transpose();
++    }
++    // Reuse the Schur product for both the Hessian and gradient.
++    A.bottomRightCorner(n,n).noalias() -= gain * A.topRightCorner(m,n);
++    b.tail(n).noalias() -= gain * b.head(m);
++
++    Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> saes2(A.bottomRightCorner(n,n));
+     Eigen::VectorXd S = Eigen::VectorXd((saes2.eigenvalues().array() > eps).select(saes2.eigenvalues().array(), 0));
+     Eigen::VectorXd S_inv = Eigen::VectorXd((saes2.eigenvalues().array() > eps).select(saes2.eigenvalues().array().inverse(), 0));
+@@ -308,5 +305,5 @@
+ 
+     linearized_jacobians = S_sqrt.asDiagonal() * saes2.eigenvectors().transpose();
+-    linearized_residuals = S_inv_sqrt.asDiagonal() * saes2.eigenvectors().transpose() * b;
++    linearized_residuals = S_inv_sqrt.asDiagonal() * (saes2.eigenvectors().transpose() * b.tail(n));
+     //std::cout << A << std::endl
+     //          << std::endl;
+@@ -367,6 +364,6 @@
+         int size = marginalization_info->keep_block_size[i];
+         int idx = marginalization_info->keep_block_idx[i] - m;
+-        Eigen::VectorXd x = Eigen::Map<const Eigen::VectorXd>(parameters[i], size);
+-        Eigen::VectorXd x0 = Eigen::Map<const Eigen::VectorXd>(marginalization_info->keep_block_data[i], size);
++        const auto x = Eigen::Map<const Eigen::VectorXd>(parameters[i], size);
++        const auto x0 = Eigen::Map<const Eigen::VectorXd>(marginalization_info->keep_block_data[i], size);
+         if (size != 7)
+             dx.segment(idx, size) = x - x0;

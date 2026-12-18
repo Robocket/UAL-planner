@@ -74,3 +74,12 @@ Thumbs.db
 /datasets/
 /outputs/
 /runs/
+
+# Device-local data, simulator assets and optional simulation-only entry points.
+/data/
+/sim/
+/src/PX4_Control/launch/px4_sim.launch.py
+/src/PX4_Control/px4_web_control/px4_sim.py
+/src/PX4_Control/requirements_px4_sim.txt
+/src/PX4_Control/scripts/px4_sim.sh
+/src/PX4_Control/tools/setup_px4_sim.sh

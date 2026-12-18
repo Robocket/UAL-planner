@@ -1,0 +1,2 @@
+# Unified diffs preserve whitespace in upstream context and removed lines.
+src/LRCP_VINS/**/*.patch -whitespace

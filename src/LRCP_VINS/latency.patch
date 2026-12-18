@@ -1,0 +1,115 @@
+--- a/vins/src/rosNodeTest.cpp
++++ b/vins/src/rosNodeTest.cpp
+@@ -34,6 +34,12 @@
+ {
+     m_buf.lock();
+     // std::cout << "Left : " << img_msg->header.stamp.sec << "." << img_msg->header.stamp.nanosec << endl;
++    // Mono: replace pending image, never process a growing FIFO of old images.
++    if (!STEREO && !img0_buf.empty())
++    {
++        img0_buf.pop();
++        std::cerr << "VIO drop image" << std::endl;
++    }
+     img0_buf.push(img_msg);
+     m_buf.unlock();
+ }
+@@ -50,10 +56,10 @@
+ // cv::Mat getImageFromMsg(const sensor_msgs::msg::Image::SharedPtr img_msg)
+ cv::Mat getImageFromMsg(const sensor_msgs::msg::Image::ConstSharedPtr &img_msg)
+ {
+-    if (img_msg->encoding != "mono8" || img_msg->width != 1280 ||
+-        img_msg->height != 720 || img_msg->step < 1280 ||
++    if (img_msg->encoding != "mono8" || img_msg->width != unsigned(COL) ||
++        img_msg->height != unsigned(ROW) || img_msg->step < img_msg->width ||
+         img_msg->data.size() != size_t(img_msg->step) * img_msg->height)
+-        throw std::runtime_error("Expected 1280x720 mono8");
++        throw std::runtime_error("Expected mono8 matching calibration");
+     return cv::Mat(img_msg->height, img_msg->width, CV_8UC1,
+                    const_cast<uint8_t *>(img_msg->data.data()), img_msg->step).clone();
+ }
+@@ -227,6 +233,7 @@
+ 
+ int main(int argc, char **argv)
+ {
++    cv::setNumThreads(2);
+     rclcpp::init(argc, argv);
+ 	auto n = rclcpp::Node::make_shared("vins_estimator");
+     // ros::console::set_logger_level(ROSCONSOLE_DEFAULT_NAME, ros::console::levels::Info);
+@@ -260,7 +267,7 @@
+         sub_imu = n->create_subscription<sensor_msgs::msg::Imu>(IMU_TOPIC, rclcpp::QoS(rclcpp::KeepLast(2000)), imu_callback);
+     }
+     auto sub_feature = n->create_subscription<sensor_msgs::msg::PointCloud>("/feature_tracker/feature", rclcpp::QoS(rclcpp::KeepLast(2000)), feature_callback);
+-    auto sub_img0 = n->create_subscription<sensor_msgs::msg::Image>(IMAGE0_TOPIC, rclcpp::QoS(rclcpp::KeepLast(100)), img0_callback);
++    auto sub_img0 = n->create_subscription<sensor_msgs::msg::Image>(IMAGE0_TOPIC, rclcpp::QoS(rclcpp::KeepLast(2)), img0_callback);
+     
+     rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr sub_img1 = NULL;
+     if(STEREO)
+--- a/vins/src/estimator/estimator.cpp
++++ b/vins/src/estimator/estimator.cpp
+@@ -8,6 +8,7 @@
+  *******************************************************/
+ 
+ #include "estimator.h"
++#include <cstdlib>
+ #include "../utility/visualization.h"
+ 
+ Estimator::Estimator(): f_manager{Rs}
+@@ -184,10 +185,18 @@
+     
+     if(MULTIPLE_THREAD)  
+     {     
+-        if(inputImageCnt % 2 == 0)
++        static const bool everyFrame = std::getenv("VIO_STRIDE") &&
++            std::string(std::getenv("VIO_STRIDE")) == "1";
++        if(everyFrame || inputImageCnt % 2 == 0)
+         {
+             mBuf.lock();
+-            featureBuf.push(make_pair(t, featureFrame));
++            // Preserve all IMU samples, but only one pending visual update.
++            if (!featureBuf.empty())
++            {
++                featureBuf.pop();
++                std::cerr << "VIO drop features" << std::endl;
++            }
++            featureBuf.emplace(t, std::move(featureFrame));
+             mBuf.unlock();
+         }
+     }
+@@ -275,6 +284,7 @@
+ 
+ bool Estimator::IMUAvailable(double t)
+ {
++    std::lock_guard<std::mutex> lock(mBuf);
+     if(!accBuf.empty() && t <= accBuf.back().first)
+         return true;
+     else
+@@ -289,10 +299,18 @@
+ 
+         pair<double, map<int, vector<pair<int, Eigen::Matrix<double, 7, 1> > > > > feature;
+         vector<pair<double, Eigen::Vector3d>> accVector, gyrVector;
+-        if(!featureBuf.empty())
++        bool pending;
++        {
++            std::lock_guard<std::mutex> lock(mBuf);
++            pending = !featureBuf.empty();
++            if (pending)
++            {
++                feature = std::move(featureBuf.front());
++                featureBuf.pop();
++            }
++        }
++        if(pending)
+         {
+-            // cout << "1" << endl;
+-            feature = featureBuf.front();
+             curTime = feature.first + td;
+             // std::cout << "t0: " << std::fixed << curTime << std::endl;
+             while(1)
+@@ -318,7 +336,6 @@
+                 // cout << "2-2)" << endl;
+             }
+ 
+-            featureBuf.pop();
+             mBuf.unlock();
+ 
+             // cout << "3" << endl;

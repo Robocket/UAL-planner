@@ -1,0 +1,12 @@
+<package format="3">
+  <name>ual_lrcp_vins</name>
+  <version>0.1.0</version>
+  <description>LRCP monocular VIO with PX4 IMU on Jazzy</description>
+  <maintainer email="maintainer@example.org">UAL</maintainer>
+  <license>GPL-3.0-only</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend><depend>rclpy</depend><depend>sensor_msgs</depend>
+  <depend>cv_bridge</depend><depend>image_transport</depend><depend>nav_msgs</depend>
+  <depend>tf2_ros</depend><depend>visualization_msgs</depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>
